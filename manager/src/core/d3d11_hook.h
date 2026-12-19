@@ -9,6 +9,7 @@
 // Scaling calls) swaps the copy's entries, dropping a patched slot.
 #pragma once
 #include <cstdint>
+#include <windows.h>
 
 struct ID3D11Device;
 struct ID3D11DeviceContext;
@@ -17,7 +18,7 @@ namespace eam { class HostImpl; }
 namespace D3D11Hook {
 
 // Points Lossless_original.dll's delay import of D3D11CreateDevice at ours. Makes no D3D calls, so it is safe in DllMain.
-void Initialize(eam::HostImpl* host);
+void Initialize(eam::HostImpl* host, HMODULE lossless);
 // Hooks the Dispatch implementations. Creates short-lived D3D11 devices to find them, so it must run outside the loader lock (the manager does it on
 // its window thread, before the addons load). Returns how many were hooked.
 int InstallDispatchHooks();

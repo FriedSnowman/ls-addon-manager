@@ -155,7 +155,7 @@ int wmain(int argc,wchar_t** argv) {
     }
     HMODULE ls=LoadLibraryExW(argv[1],nullptr,LOAD_WITH_ALTERED_SEARCH_PATH);if(!ls){printf("load failed %lu\n",GetLastError());return 1;}
     EnumResourceNamesW(ls,RT_RCDATA,Resource,0);
-    D3D11Hook::Initialize(&host);D3D11Hook::InstallDispatchHooks();host.SetPreDispatchCallback(Pre,nullptr);
+    D3D11Hook::Initialize(&host,ls);D3D11Hook::InstallDispatchHooks();host.SetPreDispatchCallback(Pre,nullptr);
     using Init=bool(__fastcall*)(decltype(&Status));using Activate=bool(__fastcall*)(HWND);using Stop=void(__fastcall*)();
     auto init=(Init)GetProcAddress(ls,"Init");auto activate=(Activate)GetProcAddress(ls,"Activate");auto stop=(Stop)GetProcAddress(ls,"UnInit");auto apply=(Apply)GetProcAddress(ls,"ApplySettings");
     if(!init||!activate||!stop||!apply)return 1;

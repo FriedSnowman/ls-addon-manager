@@ -99,7 +99,7 @@ bool Manager::Start() {
     ShaderHook::InstallHooks(lossless, [addonList](const wchar_t* name, const wchar_t* type, const void** data, uint32_t* size) {
         return addonList->InterceptResource(name, type, data, size);
     });
-    D3D11Hook::Initialize(host.get());
+    D3D11Hook::Initialize(host.get(), lossless);
     eam::features::Start();
     // The window thread hooks Dispatch first (that needs D3D), then loads the addons, then opens the window.
     eam::GuiManager::StartGuiThread(addons.get(), [lossless] {

@@ -620,7 +620,7 @@ static void CountPost(uint32_t, uint32_t, uint32_t, void* user) { ++static_cast<
 static void TestDispatchHook() {
     printf("== dispatch callbacks around Lossless Scaling's compute passes\n");
     HostImpl h;
-    D3D11Hook::Initialize(&h);   // no Lossless_original.dll here: only the host is taken
+    D3D11Hook::Initialize(&h, nullptr);   // no Lossless_original.dll here: only the host is taken
     Check("the Dispatch implementations are hooked", D3D11Hook::InstallDispatchHooks() > 0);
     ID3D11Device* dev = nullptr; ID3D11DeviceContext* ctx = nullptr; ID3D11Device* other = nullptr; ID3D11DeviceContext* otherCtx = nullptr;
     ID3D11Device* second = nullptr; ID3D11DeviceContext* secondCtx = nullptr;
