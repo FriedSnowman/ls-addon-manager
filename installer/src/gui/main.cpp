@@ -44,7 +44,7 @@ namespace {
 const wchar_t* const kNoModelNotice =
     L"DLSS 5 Neural Rendering needs your own copy of nvngx_dlssnr.dll. It is not part of this download, and this project does not download it or say where to get it. "
     L"Setup can copy your file into the folder afterwards. Everything else works without it.\n"
-    L"Tested with World of Warcraft: Forever, Fallout: New Vegas and Lossless Scaling 3.2.2.0. Unsigned, like everything in this project.";
+    L"Supports Lossless Scaling 3.3.0.0 and 3.2.2.0. This installer is unsigned.";
 
 std::wstring W(const std::string& s) { return Widen(s); }
 

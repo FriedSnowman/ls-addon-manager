@@ -42,7 +42,7 @@ function(add_fake name product company version csv)
     set_target_properties(${name} PROPERTIES PREFIX "" OUTPUT_NAME "${name}")
 endfunction()
 add_fake(fake_original     "Lossless Scaling"   "THS"                        "3.2.2.0" "3,2,2,0")
-add_fake(fake_original_new "Lossless Scaling"   "THS"                        "3.2.3.0" "3,2,3,0")
+add_fake(fake_original_new "Lossless Scaling"   "THS"                        "3.3.0.0" "3,3,0,0")
 add_fake(fake_ours_old     "Echo Addon Manager" "Echo Addon Manager project" "0.1.0"   "0,1,0,0")   # the name before 0.9.1
 add_fake(fake_other        "Something Else"     "Nobody"                     "1.0.0.0" "1,0,0,0")
 

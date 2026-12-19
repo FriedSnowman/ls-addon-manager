@@ -159,7 +159,7 @@ int wmain(int argc, wchar_t** argv) {
         fs::copy_file(g_exeDir / L"fake_original_new.dll", stale / L"Lossless.dll", fs::copy_options::overwrite_existing);
         fs::copy_file(g_exeDir / L"fake_original.dll", stale / L"Lossless_original.dll", fs::copy_options::overwrite_existing);
         s = Inspect(stale.wstring());
-        Check("Lossless Scaling updated over ours (a new original and a stale one): AfterLsUpdate, new version", s.situation == Situation::AfterLsUpdate && s.lsVersion == "3.2.3.0");
+        Check("Lossless Scaling updated over ours (a new original and a stale one): AfterLsUpdate, new version", s.situation == Situation::AfterLsUpdate && s.lsVersion == "3.3.0.0");
     }
 
     printf("== what to offer\n");
@@ -315,7 +315,7 @@ int wmain(int argc, wchar_t** argv) {
         Check("repair succeeds", r.ok && Has(r.message, "Repaired"), r.message);
         Check("...the NEW Lossless Scaling file is now Lossless_original.dll, and ours is in front again", Hash(ls / L"Lossless_original.dll") == newOriginal && Same(ls / L"Lossless.dll", g_ours));
         Check("...the stale original went to the backups, not away", Hash(fs::path(r.backupDir) / L"Lossless_original.dll.old") == staleOriginal);
-        Check("...and the folder is Installed with the new Lossless Scaling version", Inspect(ls.wstring()).situation == Situation::Installed && Inspect(ls.wstring()).lsVersion == "3.2.3.0" && UntouchedByInstall(ls));
+        Check("...and the folder is Installed with the new Lossless Scaling version", Inspect(ls.wstring()).situation == Situation::Installed && Inspect(ls.wstring()).lsVersion == "3.3.0.0" && UntouchedByInstall(ls));
     }
 
     printf("== refusing, and rolling back\n");
