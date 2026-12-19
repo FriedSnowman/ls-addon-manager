@@ -1,10 +1,12 @@
 # Changelog
 
-## Unreleased
+## Build 8 (2026-12-19)
 
-- **DLSS Upscaler** now offers **K** in the DLSS preset menu for both DLAA and upscaling. **Default** still lets NVIDIA choose.
-- **Lossless Scaling 3.3.0.0 support.** Use Repair if Steam replaced the manager. WGC capture supports LSFG 4, LSFG 3 and FG Off, with separate profile detection for 3.2.2.0. Neural Rendering now also recognizes HDR NIS with FG Off.
-- **Standalone upscalers recognize LSFG 4 captures.** DLSS, FSR and XeSS measure motion from frames when LSFG 4 is active and LSFG flow is selected. The saved LSFG 3 preference is preserved.
+- **LSFG 4 and Lossless Scaling 3.3.0.0.** Windows Graphics Capture (WGC) supports LSFG 4, LSFG 3 and frame generation off. Lossless Scaling 3.2.2.0 remains supported. If Steam replaced the manager, close Lossless Scaling and choose **Repair** in the installer.
+- **Repeated tiles.** LSFG 4 looked good in gameplay tests, but a moving grid of repeated tiles showed severe streaking near the screen edges. If you see similar artifacts, try **Flow Scale 100%** or **LSFG 3**.
+- **DLSS preset K.** Select **K** in the DLSS Upscaler preset menu for either DLAA or upscaling. **Default** still lets NVIDIA choose.
+- **Motion tracking.** When LSFG 4 is active and LSFG flow is selected, DLSS, FSR and XeSS measure motion from captured frames. Your saved LSFG 3 preference stays unchanged.
+- **Capture fixes.** The manager now detects the loaded Lossless Scaling DLL even when it retains its original filename. Neural Rendering recognizes HDR NIS with frame generation off.
 
 ## Build 7 (2026-11-12)
 
