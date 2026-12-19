@@ -41,7 +41,7 @@ struct Config {
     int scalerHandoff = 0;               // the DLSS Upscaler's handoff (ScalerLink::Handoff): 0 one frame late, 1 GPU wait, 2 DLSS runs but NIS stays,
                                          // 3 NIS runs and DLSS's picture is copied over it at Present
     PictureParams p;                          // the look, and the few model settings that are not part of a look
-    int frameEncoding = 0;               // what 10-bit and half-float frames hold (hdr.h EncodingOf): 0 automatic, 1 SDR, 2 HDR
+    int frameEncoding = 0;               // 10-bit and half-float input/output (ResolveColors): 0 automatic, 1 SDR, 2 HDR
     bool freshFlow = true;               // run the model once LSFG has this frame's own motion (off: at capture, with the frame before's)
     bool hotkeys = true;                 // Ctrl+Shift + an F key, read at every present
     int keyAB = VK_F7, keySplit = VK_F8, keySharpDn = VK_F2, keySharpUp = VK_F3, keyPreset = VK_F10, keyShot = VK_F4, keyRecord = VK_F1;

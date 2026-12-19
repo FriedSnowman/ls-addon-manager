@@ -72,10 +72,10 @@ has the graphics card to spare for it. A post-process anti-aliasing (FXAA, CMAA)
   (by its program name) and come back when it takes focus. Only the window being scaled counts (its inside is the frame's size), so a chat
   program or browser in front is not taken for a game. A game seen for the first time keeps the settings in use; a change made in the
   panel counts for the game played last. The list under it shows each game's settings, with a button to forget one.
-- **Frame encoding** (Automatic): for HDR games. 16-bit float frames are scRGB, 10-bit ones HDR10 when Windows runs the display in HDR,
-  8-bit ones SDR. An HDR frame is upscaled as light in the upscaler's own HDR mode (since 0.9.10; before, in an SDR view, which dimmed
-  highlights) and the picture goes back in the frame's own encoding, so highlights keep their brightness. Set SDR or HDR only if the picture comes out washed out, too dark or too
-  bright; Technical status shows the frame's format and what was decided.
+- **Frame encoding** defaults to Automatic. The panel shows the last NIS input and output encodings and the display's SDR white.
+  Automatic treats 8-bit as SDR and 16-bit float as scRGB. For 10-bit it infers HDR10 when both the NIS shader and display use HDR.
+  This is an estimate. If the image looks washed out, dark or overly bright, try SDR or HDR. The override applies to both 10-bit and
+  float surfaces. The upscaler processes HDR input in linear light and converts to the output format, including tone mapping for SDR.
 - There is no Enable box in the panel: the upscaler is switched on and off in the manager's addon list, like every addon.
 - **Before / after** (Ctrl+Shift+F7): switches between the upscaler and Lossless Scaling's own NIS while you play. The hotkeys work only while
   the upscaler is actually upscaling.

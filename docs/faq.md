@@ -101,8 +101,7 @@ motion but costs the most. On any other card, FSR, and on Intel Arc also XeSS, w
 0.9.12 and not yet tried in a game: reports are welcome.
 
 **Does it work with HDR games?**
-Yes: 16-bit (scRGB) and 10-bit (HDR10) frames are upscaled in the upscaler's own HDR mode (since 0.9.10) and go back as HDR. If a game looks washed out or too dark,
-set *Frame encoding* under Upscaling by hand.
+Yes. The standalone upscalers process scRGB and HDR10 frames in HDR mode and convert the result for the output. Check the last input and output under *Frame encoding* in Upscaling. Automatic infers HDR10 from the HDR NIS shader and the display's HDR state. If the picture looks washed out or too dark, try the SDR or HDR override.
 
 ## Reporting a problem
 

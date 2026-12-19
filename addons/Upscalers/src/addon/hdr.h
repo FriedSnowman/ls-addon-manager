@@ -14,10 +14,17 @@ enum class FrameEncoding : uint32_t { Sdr = 0, ScRgb = 1, Hdr10 = 2 };
 struct DisplayHdr { bool hdr = false; float whiteNits = 200.0f; };
 DisplayHdr QueryDisplayHdr(IDXGISwapChain* chain, ID3D11Device* device);
 
-// A frame of this format: 8-bit is SDR; half-float is scRGB; 10-bit is HDR10 when the display runs in HDR, else 10-bit SDR. setting (the
-// addon's "Frame encoding", for a setup the automatic choice gets wrong): 0 decides so; 1 takes the half-float and 10-bit frames as SDR; 2 as
-// HDR (scRGB, HDR10). 8-bit frames are SDR whatever it says.
-FrameEncoding EncodingOf(DXGI_FORMAT viewFormat, int setting, bool displayHdr);
+struct FrameColors {
+    FrameEncoding input = FrameEncoding::Sdr;
+    FrameEncoding output = FrameEncoding::Sdr;
+    float whiteNits = 80;
+
+    bool UsesLight() const { return input != FrameEncoding::Sdr; }
+    bool NeedsConversion() const { return UsesLight() || output != FrameEncoding::Sdr; }
+};
+
+// Resolve both ends of one NIS dispatch from the same settings and display snapshot.
+FrameColors ResolveColors(DXGI_FORMAT input, DXGI_FORMAT output, int setting, bool hdrNis, DisplayHdr display);
 const char* EncodingName(FrameEncoding e);
 
 } // namespace nr

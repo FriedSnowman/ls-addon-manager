@@ -6,6 +6,8 @@
 #include "addon/screenshot.h"
 #include "addon/scaler11.h"
 #include "addon/hdr.h"
+#include <eam/ls_shaders.h>
+#include <wrl/client.h>
 #include "engine/sr_engine.h"
 #include <windows.h>
 #include <shlobj.h>
@@ -93,24 +95,33 @@ void Record(ID3D11DeviceContext* ctx, ID3D11Texture2D* frame, uint32_t source, u
     if (saveAfter > 0 && !savedForTest && g_recorder.GetStatus().frames >= static_cast<uint32_t>(saveAfter)) { savedForTest = true; SaveRecording(); }
 }
 
-nr::FrameEncoding FrameEncodingOf(DXGI_FORMAT format, IDXGISwapChain* chain, float* white, ID3D11Device* device = nullptr) {
+FrameColors g_presentColors; // paired with g_fgChain under g_frameMutex
+
+FrameColors ReadPassColors(const NisPass& pass, ID3D11Device* device, bool hdrNis) {
+    Microsoft::WRL::ComPtr<IDXGISurface> surface;
+    Microsoft::WRL::ComPtr<IDXGISwapChain> chain;
+    if (SUCCEEDED(pass.out->QueryInterface(IID_PPV_ARGS(&surface))))
+        surface->GetParent(IID_PPV_ARGS(&chain));
+
     int setting;
     { std::lock_guard<std::mutex> lock(g_settingsMutex); setting = g_config.frameEncoding; }
-    const nr::DisplayHdr display = nr::QueryDisplayHdr(chain, device ? device : nullptr);
-    const nr::FrameEncoding e = nr::EncodingOf(scaler::ViewFormat(format), setting, display.hdr);
-    *white = display.whiteNits;
-    static uint64_t said = ~0ull;
-    const uint64_t key = (uint64_t)e << 48 | (uint64_t)format << 32 | (uint32_t)display.whiteNits | (display.hdr ? 1ull << 31 : 0);
-    if (key != said) {
-        said = key;
-        Log("frames of format %d are %s (display in %s, SDR white %.0f nits%s)", (int)format, nr::EncodingName(e), display.hdr ? "HDR" : "SDR",
-            display.whiteNits, setting ? ", set by hand" : "");
-        char text[96];
-        if (e == nr::FrameEncoding::Sdr) snprintf(text, sizeof text, "SDR");
-        else snprintf(text, sizeof text, "%s, SDR white %.0f nits", nr::EncodingName(e), display.whiteNits);
-        std::lock_guard<std::mutex> lock(g_textMutex); g_encodingText = text;
+    const auto display = QueryDisplayHdr(chain.Get(), device);
+    const auto colors = ResolveColors(pass.inFmt, pass.outFmt, setting, hdrNis, display);
+    static int lastSetting = -1;
+    if (setting != lastSetting || colors.input != g_presentColors.input || colors.output != g_presentColors.output ||
+        colors.whiteNits != g_presentColors.whiteNits || chain.Get() != g_fgChain.load()) {
+        lastSetting = setting;
+        char text[128];
+        snprintf(text, sizeof text, "%s -> %s, SDR white %.0f nits", EncodingName(colors.input),
+                 EncodingName(colors.output), colors.whiteNits);
+        Log("NIS %s, formats %d -> %d, %s (%s, display %s)", hdrNis ? "HDR" : "SDR", int(pass.inFmt),
+            int(pass.outFmt), text, setting ? "manual" : "automatic", display.hdr ? "HDR" : "SDR");
+        std::lock_guard<std::mutex> lock(g_textMutex);
+        g_encodingText = text;
     }
-    return e;
+    g_presentColors = colors;
+    g_fgChain.store(chain.Get(), std::memory_order_release); // identity only
+    return colors;
 }
 
 void LogPassTable() {
@@ -195,14 +206,18 @@ void OnPresent(IDXGISwapChain* sc, UINT sync, UINT flags) {
         if (kFrameGen && frameGen && sc == g_fgChain.load(std::memory_order_acquire)) {   // Lossless Scaling's output swap chain only (not the manager's window)
             static const bool runtimeSet = (nr::framegen::SetRuntime(g_addonDir + L"\\fsr\\amd_fidelityfx_dx12.dll"), true);   // the shipped FSR 3.1 (FSR 4's build has no frame generation)
             (void)runtimeSet;
-            float white = 80.0f; uint32_t encoding = 0;
-            { ID3D11Texture2D* back = nullptr;   // what its frames hold (scRGB or HDR10 on an HDR display), for measuring their motion in their SDR view
-              if (SUCCEEDED(sc->GetBuffer(0, IID_PPV_ARGS(&back))) && back) { D3D11_TEXTURE2D_DESC d; back->GetDesc(&d); back->Release(); encoding = static_cast<uint32_t>(FrameEncodingOf(d.Format, sc, &white)); } }
+            FrameColors colors;
+            {
+                std::lock_guard<std::mutex> lock(g_frameMutex);
+                if (sc != g_fgChain.load()) return;
+                colors = g_presentColors;
+            }
             bool recordShown, guard; { std::lock_guard<std::mutex> lock(g_settingsMutex); recordShown = g_config.recordShown; guard = g_config.frameGenGuard; }
             nr::framegen::SetGuard(guard);
             nr::framegen::ShownFn shown;   // "record what is shown": every frame presented, the frames between and the real ones, tagged
             if (recordShown) shown = [](ID3D11DeviceContext* ctx, ID3D11Texture2D* frame, bool made) { Record(ctx, frame, lsrec::kPresented, 0, made ? lsrec::kMadeBetween : lsrec::kReal); };
-            nr::framegen::BeforeRealPresent(sc, sync, flags, encoding, white, [](const char* m) { Log("%s", m); }, shown);
+            nr::framegen::BeforeRealPresent(sc, sync, flags, static_cast<uint32_t>(colors.output), colors.whiteNits,
+                                            [](const char* m) { Log("%s", m); }, shown);
         }
         return;
     }
@@ -217,9 +232,13 @@ std::string PassText(const DispatchSig& sig) {
     return text;
 }
 
-void ForgetFramePath() { std::lock_guard<std::mutex> lock(g_frameMutex); g_tap.Reset(); ResetNisPass(); ResetStatusObservations(); ForgetPair(); screenshot::Forget(); }
+void ForgetFramePath() {
+    std::lock_guard<std::mutex> lock(g_frameMutex);
+    g_fgChain.store(nullptr);
+    g_tap.Reset(); ResetNisPass(); ResetStatusObservations(); ForgetPair(); screenshot::Forget();
+}
 void OnDeviceEvent(uint32_t id, const void*, uint32_t, void*) {
-    { std::lock_guard<std::mutex> lock(g_frameMutex); g_tap.Reset(); ResetNisPass(); ResetStatusObservations(); ForgetPair(); screenshot::Forget(); }
+    ForgetFramePath();
     if (id == EAM_EVENT_D3D11_DEVICE_CHANGED) return;
     auto* const dev = static_cast<ID3D11Device*>(g_host->GetD3D11Device());
     { std::lock_guard<std::mutex> lock(g_textMutex); g_cardDrivesDisplay = false; g_cardName = "?"; }
@@ -439,10 +458,16 @@ bool ScalerPass(ID3D11DeviceContext* ctx, uint32_t x, uint32_t y, uint32_t z) {
         std::string game; { std::lock_guard<std::mutex> lock(g_settingsMutex); game = g_scalerGame; }
         g_pairBase = screenshot::PairBase(game); g_pairStep = 1; g_pairWaited = 0;
     }
-    if (g_pairStep == 2) {   // NIS's half: this pass runs as NIS, and its result is taken right after its dispatch (OnPostPass)
+    Microsoft::WRL::ComPtr<ID3D11Device> device;
+    ctx->GetDevice(&device);
+    ID3D11Device* dev = device.Get();
+    g_passStep = "reading the display's HDR state";
+    const auto colors = ReadPassColors(pass, dev, shader == eam::ls::NisHdr);
+    if (g_pairStep == 2) {   // NIS's half is taken right after its own dispatch (OnPostPass)
         SafeReleasePair();
         g_pairOut = pass.out; g_pairOut->AddRef();
-        g_pairBox = PairBox(pass); g_pairFormat = scaler::ViewFormat(pass.outFmt); g_pairEncoding = g_link.Encoding(); g_pairWhite = g_link.White();
+        g_pairBox = PairBox(pass); g_pairFormat = scaler::ViewFormat(pass.outFmt);
+        g_pairEncoding = static_cast<uint32_t>(colors.output); g_pairWhite = colors.whiteNits;
         g_pairStep = 3;
         ReleaseNisPass(pass);
         return false;
@@ -452,7 +477,6 @@ bool ScalerPass(ID3D11DeviceContext* ctx, uint32_t x, uint32_t y, uint32_t z) {
     g_scaleInW = pass.inW; g_scaleInH = pass.inH; g_scaleOutW = pass.outW; g_scaleOutH = pass.outH;
     ReadHotkeys();
     bool replaced = false;
-    ID3D11Device* dev = nullptr; ctx->GetDevice(&dev);
     if (!g_srStarting && dev) {
         if (!g_sr.IsReady() && !g_sr.IsFailed()) {
             const Card card = CardOf(dev);
@@ -489,29 +513,7 @@ bool ScalerPass(ID3D11DeviceContext* ctx, uint32_t x, uint32_t y, uint32_t z) {
                     picture.highlights = p.highlights; picture.saturation = p.saturation; picture.vibrance = p.vibrance;
                 }
                 g_link.SetPicture(picture);
-                g_passStep = "reading the display's HDR state";
-                {   // the display asked is the one Lossless Scaling's window is on: NIS writes its swap chain's back buffer, which names its chain
-                    // (asked each time and let go at once: a reference kept could stop Lossless Scaling from replacing its swap chain)
-                    IDXGISwapChain* chain = nullptr;
-                    IDXGISurface* surface = nullptr;
-                    if (pass.out && SUCCEEDED(pass.out->QueryInterface(IID_PPV_ARGS(&surface)))) {
-                        if (FAILED(surface->GetParent(IID_PPV_ARGS(&chain)))) chain = nullptr;
-                        surface->Release();
-                    }
-                    float white; const nr::FrameEncoding e = FrameEncodingOf(pass.inFmt, chain, &white, dev);
-                    g_fgChain.store(chain, std::memory_order_release);   // (only compared with, never used: frame generation's swap chain)
-                    if (chain) chain->Release();
-                    g_link.SetEncoding(static_cast<uint32_t>(e), white);
-                }
-                {   // Technical status's frame line (with the encoding FrameEncodingOf decided)
-                    static uint64_t shownKey = 0;
-                    const uint64_t key = (uint64_t)pass.inW << 40 | (uint64_t)pass.inH << 16 | (uint64_t)pass.inFmt;
-                    if (key != shownKey) {
-                        shownKey = key;
-                        char text[96]; snprintf(text, sizeof text, "%ux%u %s", pass.inW, pass.inH, FormatName(pass.inFmt));
-                        std::lock_guard<std::mutex> lock(g_textMutex); g_frameText = text;
-                    }
-                }
+                g_link.SetColors(colors);
                 uint32_t fw = 0, fh = 0;
                 if (motion == 1 && g_tap.IsLsfg4()) motion = 0; // measure from frames, preserve the saved LSFG 3 preference
                 ID3D11Resource* flow = motion == 1 ? g_tap.NewestFlow(fw, fh) : nullptr;
@@ -524,7 +526,7 @@ bool ScalerPass(ID3D11DeviceContext* ctx, uint32_t x, uint32_t y, uint32_t z) {
                 g_passStep = "the recorder";
                 if (ID3D11Texture2D* grabbed = g_link.TakeGrabbed()) {   // (HDR frames go to the upscaler as light: said so in the file)
                     bool shown; { std::lock_guard<std::mutex> settings(g_settingsMutex); shown = kFrameGen && g_config.frameGen && g_config.recordShown; }
-                    if (!shown) Record(ctx, grabbed, lsrec::kNisInput, g_link.Encoding() ? lsrec::kLight : lsrec::kOwnEncoding);   // (else the presents are recorded)
+                    if (!shown) Record(ctx, grabbed, lsrec::kNisInput, colors.UsesLight() ? lsrec::kLight : lsrec::kOwnEncoding);
                 }
                 g_passStep = "after Upscale";   // the frame as DLSS or FSR got it
                 if (flow) flow->Release();
@@ -532,7 +534,8 @@ bool ScalerPass(ID3D11DeviceContext* ctx, uint32_t x, uint32_t y, uint32_t z) {
                 if (g_pairStep == 1) {   // the upscaled half: NIS's output as the upscaler just wrote it
                     if (replaced) {
                         const std::wstring path = g_pairBase + L"_" + std::wstring(kRuntimeListW) + L".png";
-                        if (screenshot::Capture(ctx, pass.out, PairBox(pass), scaler::ViewFormat(pass.outFmt), path, g_link.Encoding(), g_link.White())) g_pairStep = 2;
+                        if (screenshot::Capture(ctx, pass.out, PairBox(pass), scaler::ViewFormat(pass.outFmt), path,
+                                                static_cast<uint32_t>(colors.output), colors.whiteNits)) g_pairStep = 2;
                         else { g_pairStep = 0; Log("before / after pair: the upscaled picture could not be copied"); }
                     } else if (++g_pairWaited > 240) { g_pairStep = 0; Log("before / after pair not taken: the upscaler is not replacing NIS"); }
                 }
@@ -548,7 +551,6 @@ bool ScalerPass(ID3D11DeviceContext* ctx, uint32_t x, uint32_t y, uint32_t z) {
             }
         }
     }
-    if (dev) dev->Release();
     ReleaseNisPass(pass);
     const uint64_t now = GetTickCount64();
     if (g_host && now - g_scalerStatusAt >= 1000) {

@@ -1,4 +1,5 @@
 #include "addon/hdr.h"
+#include "addon/texture_format.h"
 #include <dxgi1_6.h>
 #include <windows.h>
 #include <cwchar>
@@ -74,12 +75,19 @@ DisplayHdr QueryDisplayHdr(IDXGISwapChain* chain, ID3D11Device* device) {
     return d;
 }
 
-FrameEncoding EncodingOf(DXGI_FORMAT viewFormat, int setting, bool displayHdr) {
-    switch (viewFormat) {
-    case DXGI_FORMAT_R16G16B16A16_FLOAT: return setting == 1 ? FrameEncoding::Sdr : FrameEncoding::ScRgb;
-    case DXGI_FORMAT_R10G10B10A2_UNORM: return setting == 2 || (setting == 0 && displayHdr) ? FrameEncoding::Hdr10 : FrameEncoding::Sdr;
-    default: return FrameEncoding::Sdr;   // 8-bit holds SDR only
-    }
+FrameColors ResolveColors(DXGI_FORMAT input, DXGI_FORMAT output, int setting, bool hdrNis, DisplayHdr display) {
+    // A 10-bit SDR surface can be presented on an HDR desktop. Use the
+    // verified NIS variant as an additional signal, retaining manual overrides.
+    const bool pq = setting == 2 || (setting == 0 && hdrNis && display.hdr);
+    const auto encoding = [=](DXGI_FORMAT format) {
+        if (setting == 1) return FrameEncoding::Sdr;
+        switch (scaler::ViewFormat(format)) {
+        case DXGI_FORMAT_R16G16B16A16_FLOAT: return FrameEncoding::ScRgb;
+        case DXGI_FORMAT_R10G10B10A2_UNORM: return pq ? FrameEncoding::Hdr10 : FrameEncoding::Sdr;
+        default: return FrameEncoding::Sdr;
+        }
+    };
+    return {encoding(input), encoding(output), display.whiteNits};
 }
 
 const char* EncodingName(FrameEncoding e) {

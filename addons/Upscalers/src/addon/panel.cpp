@@ -222,13 +222,15 @@ void DrawPanel() {
             "them), the picture before would be shown again: a small judder. On (the default), Lossless Scaling's frame waits on the GPU for the new picture instead, "
             "as a game with DLSS built in waits for DLSS; the CPU never waits. Off: the picture before is shown again. Compare the line above with it on and off.");
         Note("Compare with the Before / after hotkey (Compare and hotkeys): it switches between %s and Lossless Scaling's own NIS while you play.", U);
-        {   // HDR games: the frames are upscaled as light in the upscaler's HDR mode and put back in their own encoding (scaler11.h, SetEncoding)
+        {
             static const char* const encodings[] = { "Automatic", "SDR", "HDR" };
             ImGui::SetNextItemWidth(220.0f);
             if (ImGui::Combo("Frame encoding", &c.frameEncoding, encodings, 3)) changed = true;
-            Tip("For HDR games. Automatic (the default) works it out: 8-bit frames are SDR, 16-bit float ones HDR (scRGB), and 10-bit ones HDR (HDR10) "
-                "when Windows runs the display in HDR. Set SDR or HDR only if the picture comes out washed out, too dark or too bright. "
-                "Technical status shows what was decided.");
+            Tip("Automatic uses SDR for 8-bit and scRGB for 16-bit float. It assumes HDR10 for 10-bit only when "
+                "Lossless Scaling uses HDR NIS on an HDR display. SDR and HDR override both 10-bit and float formats.");
+            std::string encoding;
+            { std::lock_guard<std::mutex> lock(g_textMutex); encoding = g_encodingText; }
+            if (!encoding.empty()) Note("Last NIS pass  %s", encoding.c_str());
         }
     }
     if (kScalerAddon && eam::ui::SectionHeader("Compare and hotkeys")) {   // the upscalers: the upscaled picture or NIS's, and the sharpening
