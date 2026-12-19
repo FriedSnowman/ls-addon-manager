@@ -1,5 +1,7 @@
 # Addon Manager for Lossless Scaling - REDUX
 
+**Lossless Scaling 3.3.0.0** is supported alongside 3.2.2.0. If Steam replaced the manager during the update, close Lossless Scaling and choose **Repair** in the updated installer. This keeps Steam's new DLL and backs up the old one.
+
 ![Build 1 manager UI preview with DLSS5 enabled](docs/images/build-1-manager.png)
 
 - **Completely new DLSS5 implementation**
@@ -65,7 +67,9 @@ The main benefits are **a result tied to the current real frame**, **LSFG interp
 
 That ordering has a cost: LSFG waits for the accepted frame's NR work on the GPU. There is also a bounded CPU wait for a small scene-change summary. This is not a zero-latency path.
 
-Use **WGC**, an NVIDIA GPU with compatible optical-flow/model support, and **LSFG 3 or frame generation off**. With FG off, select Scaling Off or NIS. The supported LS runtime is **3.2.2.0**. Newer user-provided NR model DLLs are accepted without a fixed hash restriction; **Model → Fast (B)** requests the smaller model in DLLs that include it. Models **310.8.0.0** and **310.9.16.0** have passed synthetic pipeline tests, including Original/Fast switching with 310.9.16.0. Tested DLL hashes, setup and model choices are in the [new addon guide](addons/NeuralRendering/README.md). Unsupported LS builds pause capture while NR is enabled. Model initialization failures pause with an explicit error until retry or disable. SDR and linear scRGB are supported; direct HDR10/PQ capture is not. Captures supply no game depth, exposure, jitter or engine motion vectors; the addon uses constant placeholder depth.
+Use **WGC** and a compatible NVIDIA GPU. Select **LSFG 4** (LS 3.3 only), **LSFG 3**, or **frame generation off**. With FG off, select Scaling Off or NIS. If you see streaks near the edges with LSFG 4, try **Flow Scale 100%** in Lossless Scaling or switch to **LSFG 3**. LSFG 3 gave cleaner edges on our moving grid. Results can vary by game.
+
+Newer user-provided NR model DLLs are accepted without a fixed hash restriction. **Model → Fast (B)** requests the smaller model in DLLs that include it. Models **310.8.0.0** and **310.9.16.0** have passed synthetic pipeline tests, including Original/Fast switching with 310.9.16.0. Tested DLL hashes, setup and model choices are in the [new addon guide](addons/NeuralRendering/README.md). Unsupported LS builds pause capture while NR is enabled. Model initialization failures pause with an explicit error until retry or disable. SDR and linear scRGB are supported. Direct HDR10/PQ capture is unsupported. Captures supply no game depth, exposure, jitter or engine motion vectors. The addon uses constant placeholder depth.
 
 ## Fork notice
 
@@ -91,7 +95,7 @@ Around them, the manager installs and switches addons, shows the machine's load 
 supports manual installation. It is free and unofficial: not affiliated with the Lossless Scaling developers. The manager is MIT-licensed; the new Neural Rendering addon is GPL-3.0-only. Read the [disclaimer](DISCLAIMER.md) before installing.
 
 [Build workflow](.github/workflows/build.yml)
-&nbsp; **0.9.15 upstream baseline**, ~~on the way to 1.0 (roadmap)~~ &nbsp;·&nbsp; Lossless Scaling 3.2.2.0 &nbsp;·&nbsp; Windows 10 or 11, x64
+&nbsp; **0.9.15 upstream baseline**, ~~on the way to 1.0 (roadmap)~~ &nbsp;·&nbsp; Lossless Scaling 3.3.0.0 and 3.2.2.0 &nbsp;·&nbsp; Windows 10 or 11, x64
 
 > [!TIP]
 > ~~**New in 0.9.15:** Neural Rendering in HDR without the neon orange and cyan in bright areas.~~ This was a fix for the retired NR compositor.

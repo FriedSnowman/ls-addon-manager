@@ -8,9 +8,16 @@ It never enhances generated frames or reuses an earlier neural edit. AMD NR is a
 
 ## Setup and supported profile
 
-Install the matching manager (API 1.4) and this addon. Enable it in the manager. Select **WGC** in Lossless Scaling, with **LSFG 3 or frame generation off**. With FG off, choose Scaling Off or NIS. Select your user-provided `nvngx_dlssnr.dll` in the addon panel; the default location is beside `LosslessScaling.exe`. The model is never bundled or downloaded.
+Install the matching manager (API 1.4) and this addon together. After a Steam update, use **Repair** in the updated installer. Enable NR in the manager and select **WGC** in Lossless Scaling. With frame generation off, choose Scaling Off or NIS. Select your user-provided `nvngx_dlssnr.dll` in the addon panel. The default location is beside `LosslessScaling.exe`. The model is never bundled or downloaded.
 
-Supported LS runtime: original DLL 3.2.2.0 SHA-256 `626b196d799606cd4250b7b29e04228692ab70cf56a5d1bbb56d748c8219f0eb`. The LS hash is checked. Model DLLs are not restricted to a hash or version: newer user-provided DLLs are accepted if they expose the required D3D12 NGX functions and initialize successfully. An NVIDIA GPU with compatible NVOFA and model capabilities is required. While NR is enabled, unknown LS builds and unsupported capture profiles pause capture with an explicit status. Disable NR to change an unsupported setup. Model initialization or processing errors pause the current capture until Retry initialization or an explicit disable; originals are never selected automatically. DXGI duplication is not supported.
+| Lossless Scaling | Frame generation | Original DLL SHA-256 |
+|---|---|---|
+| 3.3.0.0 | LSFG 4, LSFG 3, Off | `91bf76c28891de37b93ebf34c21b4f195da518a0a6f69e9f5dd642e04bb0d540` |
+| 3.2.2.0 | LSFG 3, Off | `626b196d799606cd4250b7b29e04228692ab70cf56a5d1bbb56d748c8219f0eb` |
+
+LSFG 4 builds colour history and motion inputs in one pass. The manager supplies the enhanced real capture to that pass. On the moving grid, some interpolated frames showed streaks near the borders even with NR off. **LSFG 3** gave the cleanest edges in that test. To keep LSFG 4, try **Flow Scale 100%** in Lossless Scaling. This is separate from NR's working resolution. The manager leaves both settings and LSFG's generated frames unchanged.
+
+Newer user-provided model DLLs are accepted if they expose the required D3D12 NGX functions and initialize successfully. An NVIDIA GPU with compatible NVOFA and model capabilities is required. While NR is enabled, unknown LS builds and unsupported capture profiles pause capture with an explicit status. Disable NR to change an unsupported setup. Model initialization or processing errors pause the current capture until Retry initialization or an explicit disable. DXGI duplication and GDI capture are unsupported.
 
 SDR Rec.709 and linear scRGB are supported at the capture boundary. Direct HDR10/PQ capture is not enabled. scRGB's unit is 80 nits; reference white defaults to 203 nits. Real game depth, exposure, jitter, masks and engine motion vectors are unavailable. Constant depth 1 is a compatibility input, not estimated geometry. Synthetic pipeline tests passed with these DLLs:
 
@@ -101,13 +108,13 @@ On RTX 5080 with model 310.9.16.0, the one-pass build matched all 108 pre-change
 
 The manager footer uses one line during normal operation, including idle/disabled states and brief settings changes. Warnings and errors expand it to show the current reason and recovery action first, then capture/NR measurements and system information. Content scrolls above the footer; the outer window does not add a second scrollbar. **Details** expands the unabridged diagnostics in either layout; **Copy** copies them for a bug report. Long rows show an ellipsis. The NR status refreshes twice per second independently of capture callbacks and the Settings tab, including while the first capture is blocked. Status transitions are written to `logs/LSAddonManager.log`. A blocked first frame must not leave the old “Waiting for a real capture” message hiding its error.
 
-The version message names **supported LS 3.2.2.0**, not an automatically discovered “latest” version. The existing original-DLL hash check remains authoritative; even a DLL with the same version resource can be an unverified build. Update the pinned hash and supported-version text together when validating a new LS release.
+The original DLL's hash determines how the manager interprets the profile. LS 3.3 swaps the numeric WGC and DXGI values and assigns the old LSFG 3 value to LSFG 4. A matching version string alone cannot verify a build.
 
 | Scenario / edge case | What the status means and what to do |
 |---|---|
 | DXGI or another capture API | Capture is paused. Disable NR, select **WGC**, then restart scaling. The profile is diagnosed as soon as LS applies settings, before a capture callback succeeds. |
-| Unsupported LS DLL, changed build, stale original DLL, or unreadable hash | Version may differ; use supported **3.2.2.0** and repair the manager installation. Details show the detected original-DLL version and verified/unverified state. A matching version string alone does not pass the check. |
-| LSFG other than 3 | Disable NR and select LSFG 3 or FG Off, then restart scaling. |
+| Unsupported LS DLL, changed build, stale original DLL, or unreadable hash | Use **3.3.0.0** or **3.2.2.0** and repair the manager installation. Details show the detected original-DLL version and verification state. |
+| Unsupported frame generation | Disable NR, select LSFG 4 (LS 3.3 only), LSFG 3 or FG Off, then restart scaling. |
 | FG Off with a scaler other than Off/NIS | Disable NR and select Scaling Off or NIS. Other scalers with FG on are not rejected by this rule. |
 | Settings still being applied | Wait for LS; if it stays there, disable NR and restart scaling. A transition is not reported as a model failure. |
 | Scaling not started; stopped, minimized, paused, or source not producing captures | Waiting/no new captures. After a quiet interval the status stops claiming current capture fps. These conditions cannot be distinguished reliably by the hook alone. |

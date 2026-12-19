@@ -12,7 +12,10 @@ on disk, and uninstalling puts its own file back.
 No. It runs inside Lossless Scaling, not inside the game. (Whether a game's anti-cheat has an opinion about Lossless Scaling itself is between you and the game; the manager does not change that, and cannot promise anything about it.)
 
 **Which versions and games has it been tested with?**
-Manager tests used LS 3.2.2.0 on Windows 11. The replacement NR addon was validated with synthetic captures through LS 3.2.2.0. Representative gameplay quality for the replacement remains unvalidated; see its guide for exact supported runtime hashes.
+The manager and Neural Rendering were tested with synthetic WGC captures through LS 3.3.0.0 and 3.2.2.0. The [addon guide](../addons/NeuralRendering/README.md) lists the verified runtime hashes. These checks do not establish image quality in individual games.
+
+**What helps with streaks near the edges on LSFG 4?**
+If you see streaks, try **Flow Scale 100%** in Lossless Scaling or switch to **LSFG 3**. The regular moving grid showed streaks even in stock LSFG 4. They were much less pronounced when we [offset the tiles](../tools/README.md#comparing-frame-generation-on-moving-tiles). The regular grid is a stress test, and its results can differ from gameplay.
 
 **Steam or non-Steam Lossless Scaling?**
 Either. Setup looks in Steam libraries and in usual places on every drive, and lets you pick any folder.
