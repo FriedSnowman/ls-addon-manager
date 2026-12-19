@@ -2,11 +2,9 @@
 #pragma once
 #include <d3d11.h>
 #include <dxgi.h>
-#include <cstdint>
+#include "engine/frame_encoding.h"
 
 namespace nr {
-
-enum class FrameEncoding : uint32_t { Sdr = 0, ScRgb = 1, Hdr10 = 2 };
 
 // Windows' HDR state for the display a swap chain is on (or, without one, any display of the device's graphics card): whether it runs in
 // HDR, and the SDR white it uses (Settings > Display > HDR > SDR content brightness), in nits (80, scRGB's 1.0, on a display in SDR). Read at

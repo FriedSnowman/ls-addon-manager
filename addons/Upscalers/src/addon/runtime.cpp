@@ -216,7 +216,7 @@ void OnPresent(IDXGISwapChain* sc, UINT sync, UINT flags) {
             nr::framegen::SetGuard(guard);
             nr::framegen::ShownFn shown;   // "record what is shown": every frame presented, the frames between and the real ones, tagged
             if (recordShown) shown = [](ID3D11DeviceContext* ctx, ID3D11Texture2D* frame, bool made) { Record(ctx, frame, lsrec::kPresented, 0, made ? lsrec::kMadeBetween : lsrec::kReal); };
-            nr::framegen::BeforeRealPresent(sc, sync, flags, static_cast<uint32_t>(colors.output), colors.whiteNits,
+            nr::framegen::BeforeRealPresent(sc, sync, flags, colors.output, colors.whiteNits,
                                             [](const char* m) { Log("%s", m); }, shown);
         }
         return;
