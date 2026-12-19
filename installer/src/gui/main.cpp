@@ -44,7 +44,7 @@ namespace {
 const wchar_t* const kNoModelNotice =
     L"DLSS 5 Neural Rendering needs your own copy of nvngx_dlssnr.dll. It is not part of this download, and this project does not download it or say where to get it. "
     L"Setup can copy your file into the folder afterwards. Everything else works without it.\n"
-    L"Supports Lossless Scaling 3.3.0.0 and 3.2.2.0. This installer is unsigned.";
+    L"Scaling requires Windows 11 24H2 or newer and WGC in Lossless Scaling 3.3.0.0 or 3.2.2.0. This installer is unsigned.";
 
 std::wstring W(const std::string& s) { return Widen(s); }
 
@@ -55,7 +55,7 @@ std::wstring PlanText(Action a) {
         L"and if anything goes wrong the folder is put back exactly as it was.";
     switch (a) {
     case Action::Install:
-        return std::wstring(L"Lossless Scaling's own Lossless.dll is kept, renamed Lossless_original.dll (the manager passes everything on to it). "
+        return std::wstring(L"Setup keeps Lossless Scaling's own Lossless.dll as Lossless_original.dll. "
                             L"LS Addon Manager's Lossless.dll takes its place, with its two icon files and the addons folder.") + safety;
     case Action::Update:
         return std::wstring(L"The earlier LS Addon Manager files are replaced with these; Lossless_original.dll stays as it is.") + safety;
