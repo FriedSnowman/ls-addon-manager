@@ -47,7 +47,9 @@ inline const char* EamSupportText(EamFrameSupport support) {
     case EamFrameSupport::Ready: return nullptr;
     case EamFrameSupport::Waiting: return "Waiting for a real capture; start scaling a game";
     case EamFrameSupport::UnsupportedCapture:
-        return "Capture paused: DXGI/other capture is unsupported. Disable NR, select WGC, then restart scaling";
+        return "Scaling blocked. In the active Lossless Scaling profile, select WGC under Capture API and start scaling again.";
+    case EamFrameSupport::UnsupportedWindows:
+        return "Scaling blocked. WGC requires Windows 11 24H2 (build 26100) or newer. Update Windows or turn off compatibility mode for Lossless Scaling.";
     case EamFrameSupport::UnsupportedFrameGeneration:
         return "Capture paused: unsupported frame generation. Disable NR, select LSFG 4 (LS 3.3), LSFG 3 or FG Off, then restart scaling";
     case EamFrameSupport::UnsupportedScaler:
@@ -59,7 +61,7 @@ inline const char* EamSupportText(EamFrameSupport support) {
     case EamFrameSupport::SettingsChanging:
         return "Waiting for Lossless Scaling to finish applying settings; if stuck, disable NR and restart scaling";
     case EamFrameSupport::UnsupportedRuntime:
-        return "Unverified Lossless Scaling DLL. Use supported version 3.3.0.0 or 3.2.2.0 and repair the manager installation. Disable NR to continue";
+        return "Scaling blocked. Cannot verify WGC with this Lossless Scaling DLL. Use version 3.3.0.0 or 3.2.2.0 and repair the manager installation.";
     case EamFrameSupport::HookUnavailable:
         return "Capture hook unavailable. Restart Lossless Scaling; repair the manager installation and check the log";
     case EamFrameSupport::CallbackFailed:
