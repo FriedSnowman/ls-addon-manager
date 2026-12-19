@@ -214,7 +214,7 @@ the motion between them, for a steadier, more detailed picture. The game needs n
 | | DLSS | FSR | XeSS |
 |---|---|---|---|
 | Runs on | NVIDIA RTX | any DirectX 12 card | any card with Shader Model 6.4 (Intel Arc, NVIDIA, AMD) |
-| Versions | **Auto** (the default: model E at the screen's own size, L when upscaling), or K, L, J (DLSS 4), M (DLSS 4.5), E (DLSS 3) | FSR 3.1.4 (AMD's, signed) or FSR 4.1.1b (the OptiScaler team's build, on any card) | XeSS 2.0.2 (Intel's, signed) |
+| Versions | **Auto** (E at native resolution, L when upscaling), **Default** (NVIDIA chooses), or E (DLSS 3), J, K, L or M (DLSS 4.5) | FSR 3.1.4 (AMD's, signed) or FSR 4.1.1b (the OptiScaler team's build, on any card) | XeSS 2.0.2 (Intel's, signed) |
 | Good at | smoothing edges | FSR 3: low cost, crisp text; FSR 4: motion | on Intel Arc it runs on the card's matrix units |
 | Sharpening | ours | AMD's RCAS, ours above it | ours |
 

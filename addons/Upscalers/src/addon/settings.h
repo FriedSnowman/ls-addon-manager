@@ -24,7 +24,7 @@ void ApplyProfile(struct Config& c, const ScalerProfile& p);
 void KeepForGame(struct Config& c, const std::string& exe);
 
 struct Config {
-    unsigned dlaaPreset = 16;            // the DLSS model (preset): 16 auto (E at 1:1, L upscaling; SrEngine::kPresetAuto), 0 NVIDIA's default (K), 10 J, 12 L, 13 M (DLSS 4.5), 5 E (CNN)
+    unsigned dlaaPreset = 16;            // SrEngine::kPresetAuto or an NGX render preset (0 Default, 5 E, 10 J, 11 K, 12 L, 13 M)
     int motionSource = 0;                // the DLSS Upscaler's motion: 0 measured from the frames, 1 frame generation's flow, 2 none
     // The upscalers: when no newer picture is finished, Lossless Scaling's queue waits on the GPU for the next one rather than show the same
     // picture again (ScalerLink::Upscale). A CPU wait tried before made repeats more frequent on a busy GPU and is gone (2026-09-25).

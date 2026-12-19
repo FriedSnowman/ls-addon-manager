@@ -6,6 +6,7 @@
 #include "addon/present_hook.h"
 #include "addon/screenshot.h"
 #include "imgui.h"
+#include "nvsdk_ngx_defs.h"
 #include <eam/widgets.h>
 #include <windows.h>
 #include <shellapi.h>
@@ -63,9 +64,24 @@ void DrawPanel() {
         ImGui::EndCombo();
     }
     if (!kAnyCardScaler) {
-        const char* names[]={"Auto", "Default", "E", "J", "L", "M"}; const unsigned values[]={16,0,5,10,12,13}; int p=0;
-        for(int i=0;i<6;++i) if(c.dlaaPreset==values[i]) p=i;
-        if(ImGui::Combo("DLSS preset",&p,names,6)) { c.dlaaPreset=values[p]; changed=true; }
+        struct Preset { const char* name; unsigned value; };
+        static constexpr Preset presets[] = {
+            { "Auto", SrEngine::kPresetAuto },
+            { "Default", NVSDK_NGX_DLSS_Hint_Render_Preset_Default },
+            { "E", NVSDK_NGX_DLSS_Hint_Render_Preset_E },
+            { "J", NVSDK_NGX_DLSS_Hint_Render_Preset_J },
+            { "K", NVSDK_NGX_DLSS_Hint_Render_Preset_K },
+            { "L", NVSDK_NGX_DLSS_Hint_Render_Preset_L },
+            { "M", NVSDK_NGX_DLSS_Hint_Render_Preset_M },
+        };
+        int selected = 0;
+        for (int i = 0; i < IM_ARRAYSIZE(presets); ++i) if (c.dlaaPreset == presets[i].value) selected = i;
+        auto name = [](void*, int i) { return presets[i].name; };
+        if (ImGui::Combo("DLSS preset", &selected, name, nullptr, IM_ARRAYSIZE(presets))) {
+            c.dlaaPreset = presets[selected].value;
+            changed = true;
+        }
+        Tip("Auto uses E at native resolution and L when upscaling. Default lets NVIDIA choose. Select a letter to request that preset in every mode.");
     }
     const char* motions[]={"Measured from frames", "LSFG flow", "None"};
     changed |= ImGui::Combo("Motion",&c.motionSource,motions,3);

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **DLSS Upscaler** now offers **K** in the DLSS preset menu for both DLAA and upscaling. **Default** still lets NVIDIA choose.
 - **Lossless Scaling 3.3.0.0 support.** Use Repair if Steam replaced the manager. WGC capture supports LSFG 4, LSFG 3 and FG Off, with separate profile detection for 3.2.2.0. Neural Rendering now also recognizes HDR NIS with FG Off.
 - **Standalone upscalers recognize LSFG 4 captures.** DLSS, FSR and XeSS measure motion from frames when LSFG 4 is active and LSFG flow is selected. The saved LSFG 3 preference is preserved.
 - **Standalone upscalers identify the actual SDR/HDR NIS shader.** DLSS, FSR and XeSS no longer mistake leftover NIS textures on LSFG passes for scaling work or discard a pending viewport readback. Requires manager API 1.3 or newer; the verified shader identities are for LS 3.2.2.0.

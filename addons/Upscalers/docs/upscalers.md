@@ -4,7 +4,7 @@ Three addons, built from Neural Rendering's sources, that take the place of Loss
 
 | Addon | Upscaler | Needs | Comes with |
 |-------|----------|-------|------------|
-| **DLSS Upscaler** (`DLSS4DLAA`) | NVIDIA DLSS Super Resolution (models K, M and E) | an NVIDIA RTX card | NVIDIA's DLSS runtime 310.9.1 (`dlss\nvngx_dlss.dll`, NVIDIA's licence) |
+| **DLSS Upscaler** (`DLSS4DLAA`) | NVIDIA DLSS Super Resolution (presets E, J, K, L and M) | an NVIDIA RTX card | NVIDIA's DLSS runtime 310.9.1 (`dlss\nvngx_dlss.dll`, NVIDIA's licence) |
 | **XeSS Upscaler** (`XESSUPSC`) | Intel XeSS Super Resolution | any DirectX 12 card with Shader Model 6.4 (Intel Arc, NVIDIA, AMD) | Intel's XeSS runtime 2.0.2 (`xess\libxess.dll`, from the XeSS SDK 3.0.2, Intel Simplified Software License, signed by Intel) |
 | **FSR Upscaler** (`FSR3UPSC`) | AMD FidelityFX Super Resolution 3.1, or FSR 4 | any DirectX 12 card (AMD, NVIDIA, Intel) | AMD's FidelityFX runtime (`fsr\amd_fidelityfx_dx12.dll`, FSR 3.1.4, FidelityFX SDK v1.1.4, MIT, signed by AMD), and FSR 4.1.1b, the OptiScaler team's build (`runtimes\FSR\0dd77d9c`, AMD's SDK licence, not signed) |
 
@@ -42,10 +42,10 @@ has the graphics card to spare for it. A post-process anti-aliasing (FXAA, CMAA)
   a moving picture better (test host: a sliding picture 11.1 levels off the truth against FSR 3.1's 14.2) and costs more. Switching takes
   about a second while the game runs; the panel names the FSR that runs. It is the same choice as the **+** next to FSR in the manager's
   Runtimes list, where other files can be added too.
-- **DLSS model** (DLSS Upscaler only): *NVIDIA's default (K)*, *M (DLSS 4.5)* or *E (DLSS 3's CNN model)*. M is heavier (about twice K's
-  cost) and differs in how it treats fine detail; E is the lightest and keeps a still picture crisper here, where K and M can soften it
-  (Lossless Scaling's frames carry no camera jitter, which those models expect). Compare them in your game. *DLSS version*, at the top of the panel,
-  picks the runtime (the shipped one, or one added with **+** in the Runtimes list).
+- **DLSS preset** (DLSS Upscaler only). *Auto* starts selected and uses E at native resolution (DLAA) and L when upscaling.
+  *Default* lets the NVIDIA runtime choose. Pick *E*, *J*, *K*, *L* or *M* to request that preset for both DLAA and upscaling.
+  M costs about twice as much GPU time as K. E is the lightest and can keep a still picture crisper. Compare them in your game.
+  The **Runtime** menu selects the shipped DLL or one added with **+** in the Runtimes list.
 - **Sharpening** (0.3 to start with): DLSS 4 has no sharpening of its own, so the DLSS addon sharpens its picture with the contrast-adaptive
   (CAS) formula; the FSR addon uses AMD's own RCAS. NIS sharpens too (Lossless Scaling's Sharpness), so without it the upscaler can look
   softer next to NIS. 0.2 to 0.6 is the useful range. Ctrl+Shift+F2 / F3 lower and raise it in the game.
