@@ -38,6 +38,11 @@ struct ProbeHost:eam::HostImpl {
 } host;
 bool verifyNeural=true;
 unsigned neuralAccepted=0,neuralEdited=0;
+unsigned fg4Inputs=0,fg4HistoryChecks=0;
+ID3D11Resource* expectedInput=nullptr; // borrowed, compared only during this dispatch
+ComPtr<ID3D11Texture2D> resizedHistory;
+ID3D11Resource* previousHistory=nullptr;
+bool firstResizedPair=false;
 std::map<ID3D11Resource*,std::vector<unsigned char>> neuralImages;
 std::map<eam::ShaderSha256,unsigned> shaderIds;
 unsigned passes=0,frame=0,realFrames=0,checked=0,failures=0,epochCount=0,epochFrames=0,clearedHistories=0;
@@ -56,6 +61,18 @@ std::vector<unsigned char> Pixels(ID3D11DeviceContext* ctx,ID3D11Texture2D* text
     for(unsigned y=0;y<d.Height;++y)memcpy(result.data()+size_t(y)*d.Width*bpp,(char*)map.pData+size_t(y)*map.RowPitch,size_t(d.Width)*bpp);
     ctx->Unmap(staging.Get(),0);return result;
 }
+// On the resize boundary WGC supplies the old size to a new-size history.
+// Keep the actual result of LS's conversion for the next interpolation pair.
+void Post(uint32_t,uint32_t,uint32_t,void*) {
+    if(!resizedHistory)return;
+    auto* ctx=static_cast<ID3D11DeviceContext*>(host.GetDispatchingContext());
+    auto pixels=Pixels(ctx,resizedHistory.Get());
+    if(pixels.empty())++failures;
+    else if(markers)tags[resizedHistory.Get()]=pixels[0];
+    else neuralImages[resizedHistory.Get()]=std::move(pixels);
+    previousHistory=resizedHistory.Get();
+    resizedHistory.Reset();
+}
 bool Identity(const EamRealFrame& f,void*) {
     if(pacing::enabled&&pacing::start)pacing::captures.push_back(pacing::Now()-pacing::start);
     if(lastEpoch!=f.epoch){lastEpoch=f.epoch;++epochCount;epochFrames=0;firstInterpolation=true;printf("Frame epoch %llu size %ux%u\n",f.epoch,f.width,f.height);}++epochFrames;
@@ -63,12 +80,19 @@ bool Identity(const EamRealFrame& f,void*) {
     if(realFrames++==0){const auto a=Pixels(ctx,original),b=Pixels(ctx,out);if(a.empty()||a!=b)++failures;else ++checked;}
     if(markers){ComPtr<ID3D11Device> d;ctx->GetDevice(&d);ComPtr<ID3D11UnorderedAccessView> view;if(FAILED(d->CreateUnorderedAccessView(out,nullptr,&view)))return false;
         const unsigned tag=unsigned(f.sequence%200)+20;const float colour[4]={tag/255.f,.25f,.5f,1};ctx->ClearUnorderedAccessViewFloat(view.Get(),colour);
-        tags[original]=tag;tags[out]=tag;
+        tags[original]=tag;tags[out]=tag;expectedInput=out;
     }
     return true;
 }
 bool NeuralFrame(const EamRealFrame& f,void*) {
-    if(lastEpoch!=f.epoch){lastEpoch=f.epoch;++epochCount;epochFrames=0;firstInterpolation=true;neuralImages.clear();printf("NR epoch %llu %ux%u\n",f.epoch,f.width,f.height);}++epochFrames;++realFrames;
+    if(lastEpoch!=f.epoch){
+        lastEpoch=f.epoch;++epochCount;epochFrames=0;firstInterpolation=true;
+        auto retained=neuralImages.extract(previousHistory);
+        neuralImages.clear();
+        if(retained)neuralImages.insert(std::move(retained));
+        printf("NR epoch %llu %ux%u\n",f.epoch,f.width,f.height);
+    }
+    ++epochFrames;++realFrames;
     auto* ctx=static_cast<ID3D11DeviceContext*>(f.context);auto* original=static_cast<ID3D11Texture2D*>(f.original);auto* output=static_cast<ID3D11Texture2D*>(f.output);
     const auto before=verifyNeural?Pixels(ctx,original):std::vector<unsigned char>{};
     const double begin=pacing::Now();
@@ -79,6 +103,7 @@ bool NeuralFrame(const EamRealFrame& f,void*) {
         if(before.empty()||before!=after||(!result&&host.RealFrameRequired())){++failures;puts("NR required-frame provenance failure");}else ++checked;
         if(result&&enhanced!=before)++neuralEdited;
         neuralImages[original]=result?enhanced:before;neuralImages[output]=result?enhanced:before;
+        expectedInput=result?output:original;
     }
     return result;
 }
@@ -86,24 +111,44 @@ bool Pre(uint32_t x,uint32_t y,uint32_t z,void*) {
     auto* ctx=static_cast<ID3D11DeviceContext*>(host.GetDispatchingContext());
     auto* cs=static_cast<ID3D11ComputeShader*>(host.GetCurrentComputeShader());
     eam::ShaderSha256 sha{};const bool known=eam::ReadShaderSha256(cs,sha);const unsigned id=known?shaderIds[sha]:0;
-    if(host.neural&&host.callback&&verifyNeural&&(id==255||id==256||id==249||id==245||id==246)) {
-        for(unsigned i=0;i<(id==256?2u:1u);i++){ComPtr<ID3D11ShaderResourceView> view;ctx->CSGetShaderResources(i,1,&view);if(!view)continue;ComPtr<ID3D11Resource> r;view->GetResource(&r);
-            const auto found=neuralImages.find(r.Get());
-            if(found!=neuralImages.end()){ComPtr<ID3D11Texture2D> t;r.As(&t);const auto got=Pixels(ctx,t.Get());if(got!=found->second){++failures;printf("NR consumer mismatch shader=%u slot=%u\n",id,i);}else ++checked;}
-            else if(id==255||id==256){ComPtr<ID3D11Texture2D> t;r.As(&t);const auto got=Pixels(ctx,t.Get());if(id==256&&i==0&&firstInterpolation&&epochFrames==1&&!got.empty()&&std::all_of(got.begin(),got.end(),[](unsigned char b){return b==0;}))++clearedHistories;else {++failures;printf("NR untracked consumer shader=%u slot=%u\n",id,i);}}
+    const bool interpolate=id==256||id==404;
+    const bool scaler=id==249||id==245||id==246;
+    if((markers||(host.neural&&host.callback&&verifyNeural))&&(id==255||id==401||interpolate||scaler)) {
+        for(unsigned i=0;i<(interpolate?2u:1u);++i) {
+            ComPtr<ID3D11ShaderResourceView> view;ctx->CSGetShaderResources(i,1,&view);
+            if(!view){++failures;continue;}
+            ComPtr<ID3D11Resource> r;view->GetResource(&r);
+            const bool tracked=markers?tags.count(r.Get())!=0:neuralImages.count(r.Get())!=0;
+            if(!tracked&&scaler)continue; // generated images also reach this stage
+            ComPtr<ID3D11Texture2D> t;r.As(&t);
+            const auto pixels=Pixels(ctx,t.Get());
+            if(!tracked&&interpolate&&i==0&&((firstInterpolation&&epochFrames==1)||(id==404&&firstResizedPair))&&!pixels.empty()&&
+               std::all_of(pixels.begin(),pixels.end(),[](unsigned char c){return c==0;})) {
+                ++clearedHistories;continue; // cleared previous surface on resize
+            }
+            if(!tracked||pixels.empty()||(markers?pixels[0]!=tags.at(r.Get()):pixels!=neuralImages.at(r.Get()))) {
+                ++failures;printf("Consumer mismatch shader=%u slot=%u tracked=%d\n",id,i,tracked);continue;
+            }
+            ++checked;
+            if(id==404)++fg4HistoryChecks;
+            if(id==401) {
+                // LSFG 4 copies t0 into alternating u0 history surfaces. Track
+                // each independently until shader 404 reads the pair.
+                ComPtr<ID3D11UnorderedAccessView> uav;ctx->CSGetUnorderedAccessViews(0,1,&uav);
+                if(!uav||r.Get()!=expectedInput){++failures;puts("Wrong LSFG 4 capture binding");continue;}
+                ComPtr<ID3D11Resource> history;uav->GetResource(&history);
+                ComPtr<ID3D11Texture2D> out;history.As(&out);
+                D3D11_TEXTURE2D_DESC src{},dst{};t->GetDesc(&src);out->GetDesc(&dst);
+                previousHistory=nullptr;
+                firstResizedPair=src.Width!=dst.Width||src.Height!=dst.Height;
+                if(firstResizedPair)resizedHistory=out;
+                else if(markers)tags[history.Get()]=tags.at(r.Get());
+                else neuralImages[history.Get()]=neuralImages.at(r.Get());
+                expectedInput=nullptr;
+                ++fg4Inputs;
+            }
         }
-        if(id==256)firstInterpolation=false;
-    }
-    if(markers&&(id==255||id==256||id==249||id==245||id==246)) {
-        for(unsigned i=0;i<(id==256?2u:1u);++i){ComPtr<ID3D11ShaderResourceView> v;ctx->CSGetShaderResources(i,1,&v);if(!v)continue;ComPtr<ID3D11Resource> r;v->GetResource(&r);
-            auto found=tags.find(r.Get());if(found!=tags.end()){ComPtr<ID3D11Texture2D> t;r.As(&t);auto p=Pixels(ctx,t.Get());if(p.empty()||p[0]!=found->second){++failures;printf("MARKER FAIL shader=%u slot=%u actual=%u expected=%u\n",id,i,p.empty()?999:p[0],found->second);}else ++checked;}
-            else if(id==255||id==256){ComPtr<ID3D11Texture2D> t;r.As(&t);auto p=Pixels(ctx,t.Get());
-                // LS creates a cleared previous-history surface for its first resized pair.
-                // It is not a captured frame. Accept only this exact transition and all-zero image.
-                if(id==256&&i==0&&firstInterpolation&&epochFrames==1&&!p.empty()&&std::all_of(p.begin(),p.end(),[](unsigned char c){return c==0;}))++clearedHistories;
-                else {++failures;printf("UNMARKED INPUT shader=%u slot=%u resource=%p pixel=%u,%u,%u\n",id,i,r.Get(),p.empty()?999:p[0],p.empty()?999:p[1],p.empty()?999:p[2]);}}
-        }
-        if(id==256)firstInterpolation=false;
+        if(interpolate){firstInterpolation=false;firstResizedPair=false;}
     }
     if(passes++<(pacing::enabled?0u:host.neural?25u:900u)) {
         printf("pass %u shader %u groups %u %u %u",passes,id,x,y,z);
@@ -129,7 +174,7 @@ LRESULT CALLBACK Window(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
 using Apply=void(__fastcall*)(int,int,int,int,float,uint8_t,int,uint8_t,int,int,int,float,float,int,uint8_t,uint8_t,uint8_t,uint8_t,int,int,uint8_t,uint8_t,int,int,uint8_t,int,int,int,int,int,int,uint8_t,int);
 }
 int wmain(int argc,wchar_t** argv) {
-    if(argc<2){puts("usage: eam_captureprobe <Lossless_original.dll> [fg=1] [capture=0]");return 2;}
+    if(argc<2){puts("usage: eam_captureprobe <original LS DLL> [fg=1] [capture=WGC]");return 2;}
     setvbuf(stdout,nullptr,_IONBF,0);SetProcessDPIAware();CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
     if(!wcscmp(argv[1],L"--source")) {
         WNDCLASSW wc{};wc.lpfnWndProc=Window;wc.hInstance=GetModuleHandleW(nullptr);wc.lpszClassName=L"EamCaptureProbeSource";RegisterClassW(&wc);
@@ -156,6 +201,7 @@ int wmain(int argc,wchar_t** argv) {
     HMODULE ls=LoadLibraryExW(argv[1],nullptr,LOAD_WITH_ALTERED_SEARCH_PATH);if(!ls){printf("load failed %lu\n",GetLastError());return 1;}
     EnumResourceNamesW(ls,RT_RCDATA,Resource,0);
     D3D11Hook::Initialize(&host,ls);D3D11Hook::InstallDispatchHooks();host.SetPreDispatchCallback(Pre,nullptr);
+    host.SetPostDispatchCallback(Post,nullptr);
     using Init=bool(__fastcall*)(decltype(&Status));using Activate=bool(__fastcall*)(HWND);using Stop=void(__fastcall*)();
     auto init=(Init)GetProcAddress(ls,"Init");auto activate=(Activate)GetProcAddress(ls,"Activate");auto stop=(Stop)GetProcAddress(ls,"UnInit");auto apply=(Apply)GetProcAddress(ls,"ApplySettings");
     if(!init||!activate||!stop||!apply)return 1;
@@ -166,7 +212,8 @@ int wmain(int argc,wchar_t** argv) {
     HWND window=nullptr;for(int i=0;i<100&&!window;++i){Sleep(20);window=FindWindowW(L"EamCaptureProbeSource",nullptr);if(window){DWORD owner=0;GetWindowThreadProcessId(window,&owner);if(owner!=child.dwProcessId)window=nullptr;}}if(!window)return 1;
     pacing::Install();
     printf("Init %d\n",init(Status));
-    const int fg=argc>2?_wtoi(argv[2]):1,capture=argc>3?_wtoi(argv[3]):0;
+    const auto runtime=RealFrameHook::GetDiagnostics().runtime;
+    const int fg=argc>2?_wtoi(argv[2]):1,capture=argc>3?_wtoi(argv[3]):(runtime==EamLsRuntime::V322?1:0);
     const int scaling=argc>4?_wtoi(argv[4]):0;
     const bool hdr=argc>7&&_wtoi(argv[7])!=0;
     markers=argc>5&&_wtoi(argv[5])!=0;if(hdr&&markers)return 2;
@@ -199,7 +246,7 @@ int wmain(int argc,wchar_t** argv) {
     }
     double nrStoppedAt=-1,scalerStoppedAt=-1,nrAcceptedAtScalerStop=0;
     RealFrameHook::SetSettings(fg,capture,scaling,hdr);
-    apply(0,0,scaling,0,1.0f,0,0,0,fg,0,0,2.0f,120.0f,pacing::Env("EAM_PROBE_FLOW",100),0,0,0,0,0,pacing::Env("EAM_PROBE_LATENCY",2),0,hdr,capture,pacing::Env("EAM_PROBE_QUEUE",1),0,0,0,0,0,0,0,0,0);
+    apply(0,0,scaling,0,1.0f,0,0,0,fg,pacing::Env("EAM_PROBE_SIZE",0),0,2.0f,120.0f,pacing::Env("EAM_PROBE_FLOW",100),0,0,0,0,0,pacing::Env("EAM_PROBE_LATENCY",2),0,hdr,capture,pacing::Env("EAM_PROBE_QUEUE",1),0,0,0,0,0,0,0,0,0);
     SetForegroundWindow(window);printf("Activate %d\n",activate(window));
     const ULONGLONG start=GetTickCount64(),until=start+pacing::Env("EAM_PROBE_SECONDS",scalerAddon?24:8)*1000;bool changed=false;const int lifecycle=argc>6?_wtoi(argv[6]):0;
     while(GetTickCount64()<until){MSG msg;while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){TranslateMessage(&msg);DispatchMessageW(&msg);}
@@ -213,6 +260,10 @@ int wmain(int argc,wchar_t** argv) {
         }Sleep(16);}
     printf("Frame support %u\n",(unsigned)host.GetRealFrameSupport());
     stop();
+    if(EamDecodeFg(runtime,fg)==EamLsFg::Lsfg4&&(markers||(host.neural&&verifyNeural))) {
+        printf("LSFG 4 verified inputs %u history checks %u\n",fg4Inputs,fg4HistoryChecks);
+        if(fg4Inputs!=realFrames||!fg4HistoryChecks)++failures;
+    }
     pacing::Report();
     if(host.neural){const auto status=eam::Metrics::Instance().GetStatus("DLSSNR02",60);printf("NR status: %s\n",status.text.c_str());for(const auto& series:eam::Metrics::Instance().Snapshot(60))if(series.addon=="DLSSNR02")printf("NR metric %s %.4f %s\n",series.key.c_str(),series.last(),series.unit.c_str());printf("NR accepted %u edited %u\n",neuralAccepted,neuralEdited);}
     if(scalerAddon){const char* key=scalerId=="FSR3UPSC"?"fsr_ms":scalerId=="XESSUPSC"?"xess_ms":"dlss_ms";auto metric=eam::Metrics::Instance().Get(scalerId,key,60);printf("Upscaler %s samples=%zu last=%.4f status=%s\n",scalerId.c_str(),metric.samples.size(),metric.last(),eam::Metrics::Instance().GetStatus(scalerId,60).text.c_str());if(metric.samples.empty()||(nrStoppedAt>=0&&metric.samples.back().t<nrStoppedAt+1))++failures;}
