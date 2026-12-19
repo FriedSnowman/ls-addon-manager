@@ -17,7 +17,9 @@ Install the matching manager (API 1.4) and this addon together. After a Steam up
 
 LSFG 4 builds colour history and motion inputs in one pass. The manager supplies the enhanced real capture to that pass. On the moving grid, some interpolated frames showed streaks near the borders even with NR off. **LSFG 3** gave the cleanest edges in that test. To keep LSFG 4, try **Flow Scale 100%** in Lossless Scaling. This is separate from NR's working resolution. The manager leaves both settings and LSFG's generated frames unchanged.
 
-Newer user-provided model DLLs are accepted if they expose the required D3D12 NGX functions and initialize successfully. An NVIDIA GPU with compatible NVOFA and model capabilities is required. While NR is enabled, unknown LS builds and unsupported capture profiles pause capture with an explicit status. Disable NR to change an unsupported setup. Model initialization or processing errors pause the current capture until Retry initialization or an explicit disable. DXGI duplication and GDI capture are unsupported.
+The manager requires Windows 11 24H2 (build 26100) or newer, a verified LS DLL from the table above and **Capture API → WGC** before scaling can start. These checks apply even when NR is disabled.
+
+Newer user-provided model DLLs are accepted if they expose the required D3D12 NGX functions and initialize successfully. An NVIDIA GPU with compatible NVOFA and model capabilities is required. Model initialization or processing errors pause the current capture until Retry initialization or an explicit disable.
 
 SDR Rec.709 and linear scRGB are supported at the capture boundary. Direct HDR10/PQ capture is not enabled. scRGB's unit is 80 nits; reference white defaults to 203 nits. Real game depth, exposure, jitter, masks and engine motion vectors are unavailable. Constant depth 1 is a compatibility input, not estimated geometry. Synthetic pipeline tests passed with these DLLs:
 
@@ -116,8 +118,9 @@ The original DLL's hash determines how the manager interprets the profile. LS 3.
 
 | Scenario / edge case | What the status means and what to do |
 |---|---|
-| DXGI or another capture API | Capture is paused. Disable NR, select **WGC**, then restart scaling. The profile is diagnosed as soon as LS applies settings, before a capture callback succeeds. |
-| Unsupported LS DLL, changed build, stale original DLL, or unreadable hash | Use **3.3.0.0** or **3.2.2.0** and repair the manager installation. Details show the detected original-DLL version and verification state. |
+| DXGI or another capture API | Scaling is blocked. Select **WGC** in the active LS profile and start scaling again. |
+| Windows build below 26100 or LS detects an older build | Scaling is blocked to prevent a silent fallback to DXGI. Check `winver`, update Windows if needed and turn off compatibility mode for LS. |
+| Unsupported LS DLL, changed build, stale original DLL, or unreadable hash | Scaling is blocked. Use **3.3.0.0** or **3.2.2.0** and repair the manager installation. Details show the Windows build, original DLL version and verification state. |
 | Unsupported frame generation | Disable NR, select LSFG 4 (LS 3.3 only), LSFG 3 or FG Off, then restart scaling. |
 | FG Off with a scaler other than Off/NIS | Disable NR and select Scaling Off or NIS. Other scalers with FG on are not rejected by this rule. |
 | Settings still being applied | Wait for LS; if it stays there, disable NR and restart scaling. A transition is not reported as a model failure. |

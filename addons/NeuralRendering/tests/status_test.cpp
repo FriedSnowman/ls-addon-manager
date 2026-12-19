@@ -65,7 +65,7 @@ int main() {
         check("settings transition explicit",EamProfileSupport(ls,false,1,wgc,0)==EamFrameSupport::SettingsChanging);
     }
     check("runtime takes precedence",EamProfileSupport(EamLsRuntime::Unknown,true,1,0,0)==EamFrameSupport::UnsupportedRuntime);
-    for(unsigned i=0;i<=unsigned(EamFrameSupport::CallbackFailed);++i)if(i!=unsigned(EamFrameSupport::Ready))check("support state has guidance",EamSupportText(EamFrameSupport(i))!=nullptr);
+    for(unsigned i=0;i<=unsigned(EamFrameSupport::UnsupportedWindows);++i)if(i!=unsigned(EamFrameSupport::Ready))check("support state has guidance",EamSupportText(EamFrameSupport(i))!=nullptr);
     check("missing model remedy",neural::FailureGuidance("User-provided nvngx_dlssnr.dll was not found").find("Browse")!=std::string::npos);
     check("flow uses capture size",neural::FailureGuidance("Optical flow resolution is outside driver capabilities").find("Working resolution does not")!=std::string::npos);
     check("allocation remedy",neural::FailureGuidance("Create image failed (0x8007000E)").find("Multipass off")!=std::string::npos);
@@ -83,6 +83,8 @@ int main() {
     check("DXGI error updates without Settings or a frame",until([&]{return host.Has("select WGC",2);}));
     const auto first=host.reports.load();
     check("blocked status keeps refreshing",until([&]{return host.reports.load()>first;}));
+    host.support=EamFrameSupport::UnsupportedWindows;
+    check("Windows gate gives the minimum build before a frame",until([&]{return host.Has("24H2 (build 26100)",2);}));
     host.support=EamFrameSupport::UnsupportedRuntime;
     check("runtime mismatch names both supported versions",until([&]{return host.Has("3.3.0.0 or 3.2.2.0",2);}));
     host.support=EamFrameSupport::Ready;

@@ -15,6 +15,7 @@ public:
     // comes back with a click on its icon or a hotkey (Ctrl+Shift + an F-key, F12 by default).
     static void ToggleWindow();
     static bool WindowVisible();
+    static void ShowScalingError(const char* message);
     static void ApplyHotkey();               // (re)registers the hotkey from the config; call after it changes
     static const char* HotkeyStatus();       // "registered", "off" or why it could not be registered
     static void FailNextFramesForTest(int n);   // the next n frames throw while drawing (the window test checks the window survives)

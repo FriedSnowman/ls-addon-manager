@@ -1,5 +1,8 @@
 # Addon Manager for Lossless Scaling - REDUX
 
+> [!IMPORTANT]
+> Scaling requires **Windows 11 24H2 (build 26100) or newer** and **Capture API → WGC** in the active Lossless Scaling profile. The manager checks these requirements before every start, even with all addons disabled. It must also recognize the original LS DLL to verify the selected API. See [troubleshooting](#if-something-goes-wrong).
+
 ![Build 1 manager UI preview with DLSS5 enabled](docs/images/build-1-manager.png)
 
 - **Completely new DLSS5 implementation**
@@ -67,7 +70,7 @@ That ordering has a cost: LSFG waits for the accepted frame's NR work on the GPU
 
 Use **WGC** and a compatible NVIDIA GPU. Select **LSFG 4** (LS 3.3 only), **LSFG 3**, or **frame generation off**. With FG off, select Scaling Off or NIS. If you see streaks near the edges with LSFG 4, try **Flow Scale 100%** in Lossless Scaling or switch to **LSFG 3**. LSFG 3 gave cleaner edges on our moving grid. Results can vary by game.
 
-Newer user-provided NR model DLLs are accepted without a fixed hash restriction. **Model → Fast (B)** requests the smaller model in DLLs that include it. Models **310.8.0.0** and **310.9.16.0** have passed synthetic pipeline tests, including Original/Fast switching with 310.9.16.0. Tested DLL hashes, setup and model choices are in the [new addon guide](addons/NeuralRendering/README.md). Unsupported LS builds pause capture while NR is enabled. Model initialization failures pause with an explicit error until retry or disable. SDR and linear scRGB are supported. Direct HDR10/PQ capture is unsupported. Captures supply no game depth, exposure, jitter or engine motion vectors. The addon uses constant placeholder depth.
+Newer user-provided NR model DLLs are accepted without a fixed hash restriction. **Model → Fast (B)** requests the smaller model in DLLs that include it. Models **310.8.0.0** and **310.9.16.0** have passed synthetic pipeline tests, including Original/Fast switching with 310.9.16.0. Tested DLL hashes, setup and model choices are in the [new addon guide](addons/NeuralRendering/README.md). Model initialization failures pause with an explicit error until retry or disable. SDR and linear scRGB are supported. Direct HDR10/PQ capture is unsupported. Captures supply no game depth, exposure, jitter or engine motion vectors. The addon uses constant placeholder depth.
 
 ## Fork notice
 
@@ -93,7 +96,7 @@ Around them, the manager installs and switches addons, shows the machine's load 
 supports manual installation. It is free and unofficial: not affiliated with the Lossless Scaling developers. The manager is MIT-licensed; the new Neural Rendering addon is GPL-3.0-only. Read the [disclaimer](DISCLAIMER.md) before installing.
 
 [Build workflow](.github/workflows/build.yml)
-&nbsp; **0.9.15 upstream baseline**, ~~on the way to 1.0 (roadmap)~~ &nbsp;·&nbsp; Lossless Scaling 3.3.0.0 and 3.2.2.0 &nbsp;·&nbsp; Windows 10 or 11, x64
+&nbsp; **0.9.15 upstream baseline**, ~~on the way to 1.0 (roadmap)~~ &nbsp;·&nbsp; Lossless Scaling 3.3.0.0 and 3.2.2.0 &nbsp;·&nbsp; Windows 11 24H2 or newer, x64
 
 > [!TIP]
 > ~~**New in 0.9.15:** Neural Rendering in HDR without the neon orange and cyan in bright areas.~~ This was a fix for the retired NR compositor.
@@ -311,6 +314,9 @@ When enabled, it checks the latest published release through GitHub's public API
 
 | What you see | What to do |
 |--------------|-----------|
+| Scaling blocked because WGC is required | Set **Capture API** to **WGC** in the profile for the game, then start scaling again. Check per-game overrides if the default already uses WGC. |
+| Scaling blocked because of the Windows version | Run `winver`. Update to Windows 11 build 26100 or newer. If already up to date, turn off compatibility mode for `LosslessScaling.exe` and restart it. |
+| Scaling blocked because the LS DLL is unverified | Check **Details** for the detected LS version. Use a [verified original DLL](addons/NeuralRendering/README.md#setup-and-supported-profile) and repair the manager installation. |
 | The manager does not appear | It may be hidden: look under the ^ arrow by the clock, or press Ctrl+Shift+F12. If not, a Lossless Scaling update may have put its own `Lossless.dll` back: follow the repair steps under [Install](#install), or choose **Repair** in a locally built Setup. |
 | Setup says Lossless Scaling is running | Close it (also from its notification-area icon), then press **Check again**. |
 | Setup does not find your Lossless Scaling folder | Choose **Use a different folder...** and pick the folder that holds `LosslessScaling.exe`. Setup remembers it. |
@@ -348,7 +354,7 @@ All inside the Lossless Scaling folder, except the recordings.
 ```
 LosslessScaling.exe
   └─ loads Lossless.dll          <- the manager, in the original's place
-       ├─ loads Lossless_original.dll (the real engine) and forwards its exports untouched
+       ├─ loads Lossless_original.dll and checks Windows and WGC before forwarding scaling requests
        ├─ watches Direct3D 11 compute work and shader loading, for addons that ask
        ├─ loads the addons from addons\
        └─ draws its window with Dear ImGui on its own thread

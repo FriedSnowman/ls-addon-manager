@@ -119,7 +119,6 @@ std::vector<void*> FindDispatchImplementations() {
 void Initialize(eam::HostImpl* host, HMODULE lossless) {
     g_host.store(host, std::memory_order_release);
     if (g_importPatched) return;
-    RealFrameHook::VerifyRuntime(lossless);
     if (!lossless) { RealFrameHook::HookFailed("Lossless_original.dll is not loaded"); LOG_ERROR("D3D11Hook", "Lossless_original.dll is not loaded"); return; }
     HMODULE d3d11 = GetModuleHandleW(L"d3d11.dll");
     if (!d3d11) d3d11 = LoadLibraryW(L"d3d11.dll");

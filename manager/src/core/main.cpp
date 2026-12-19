@@ -1,4 +1,4 @@
-// Lossless.dll, as Lossless Scaling loads it. Every export but ApplySettings is forwarded to Lossless_original.dll by the linker
+// Lossless.dll, as Lossless Scaling loads it. Exports outside the scaling lifecycle are forwarded to Lossless_original.dll by the linker
 // (proxy_exports.h). Loading it starts the manager: the log, the settings and addons, the hooks, the built-in features and the window.
 #include "proxy_exports.h"
 #include "shader_hook.h"
@@ -15,6 +15,7 @@
 #include "../gui/gui_manager.h"
 #include "../../sdk/include/eam/version.h"
 #include <algorithm>
+#include <atomic>
 #include <filesystem>
 #include <memory>
 #include <windows.h>
@@ -22,8 +23,7 @@
 namespace fs = std::filesystem;
 
 // ---------------------------------------------------------------------------------------------------------------------------------
-// ApplySettings: Lossless Scaling calls it with the settings of the profile being applied. Ours logs them, calls the real one, then
-// tells the addons (EAM_EVENT_SETTINGS_APPLIED), which may adjust things now that Lossless Scaling has.
+// Lossless Scaling calls ApplySettings with the selected profile, then toggles scaling with Activate.
 // ---------------------------------------------------------------------------------------------------------------------------------
 
 extern "C" __declspec(dllexport) void __fastcall ApplySettings(
@@ -35,13 +35,26 @@ extern "C" __declspec(dllexport) void __fastcall ApplySettings(
 
 namespace {
 
+using StatusCallback = void (__stdcall*)(int, HWND, int, int, int, int, uint8_t, float, int);
+using InitFn = bool (__fastcall*)(StatusCallback);
+using ActivateFn = bool (__fastcall*)(HWND);
+using UnInitFn = void (__fastcall*)();
+InitFn g_realInit = nullptr;
+ActivateFn g_realActivate = nullptr;
+UnInitFn g_realUnInit = nullptr;
 decltype(&ApplySettings) g_realApplySettings = nullptr;
+std::atomic<StatusCallback> g_status{nullptr};
+
+void __stdcall OnStatus(int state, HWND window, int iw, int ih, int ow, int oh, uint8_t resized, float scale, int error) {
+    RealFrameHook::Gate().ObserveStatus(state);
+    if (const auto callback = g_status.load()) callback(state, window, iw, ih, ow, oh, resized, scale, error);
+}
 
 // What the manager runs, from DllMain's attach to its detach.
 struct Manager {
     std::unique_ptr<eam::HostImpl> host;
     std::unique_ptr<eam::AddonManager> addons;
-    bool passive = false;   // another Lossless Scaling from this folder already runs a manager: this copy only forwards
+    bool passive = false;   // another copy owns the UI and hooks
 
     bool Start();
     void Stop();
@@ -76,13 +89,23 @@ bool Manager::Start() {
     const HMODULE lossless = LoadLibraryW(L"Lossless_original.dll");
     if (!lossless) { LOG_ERROR("Core", "Lossless_original.dll could not be loaded: Lossless Scaling cannot run"); return false; }
     g_realApplySettings = reinterpret_cast<decltype(&ApplySettings)>(GetProcAddress(lossless, "ApplySettings"));
-    if (!g_realApplySettings) LOG_ERROR("Core", "Lossless_original.dll has no ApplySettings: settings will not reach Lossless Scaling");
+    g_realInit = reinterpret_cast<InitFn>(GetProcAddress(lossless, "Init"));
+    g_realActivate = reinterpret_cast<ActivateFn>(GetProcAddress(lossless, "Activate"));
+    g_realUnInit = reinterpret_cast<UnInitFn>(GetProcAddress(lossless, "UnInit"));
+    if (!g_realInit || !g_realApplySettings || !g_realActivate || !g_realUnInit) {
+        LOG_ERROR("Core", "Lossless_original.dll is missing required scaling exports. Repair the manager installation.");
+        return false;
+    }
+    RealFrameHook::VerifyRuntime(lossless);
+    const auto capture = RealFrameHook::GetDiagnostics();
+    LOG_INFO("Core", "Windows build %u, Lossless Scaling %s", capture.windowsBuild, capture.runtimeVersion.c_str());
+    if (eam::ScalingGate::Blocked(capture.scaling)) LOG_ERROR("Core", "%s", EamSupportText(capture.scaling));
 
     // Lossless Scaling runs one copy of itself: started again, it loads this DLL, hands over to the running copy and exits. That second copy
     // must not start another window, tray icon, hotkey or set of addons, or write the settings and logs the first one uses.
     if (!eam::instance::Claim(folder.wstring())) {
         passive = true;
-        LOG_INFO("Core", "A manager already runs for this Lossless Scaling folder: this copy only forwards to Lossless Scaling");
+        LOG_INFO("Core", "A manager already runs for this folder. Skipping duplicate UI and hooks.");
         return true;
     }
 
@@ -124,6 +147,26 @@ void Manager::Stop() {
 
 } // namespace
 
+extern "C" __declspec(dllexport) bool __fastcall Init(StatusCallback callback) {
+    g_status = callback;
+    return g_realInit(callback ? OnStatus : nullptr);
+}
+
+extern "C" __declspec(dllexport) void __fastcall UnInit() {
+    g_realUnInit();
+    g_status = nullptr;
+    RealFrameHook::Gate().Reset();
+}
+
+extern "C" __declspec(dllexport) bool __fastcall Activate(HWND window) {
+    if (const char* error = RealFrameHook::Gate().StartError()) {
+        LOG_ERROR("Core", "%s", error);
+        eam::GuiManager::ShowScalingError(error);
+        return false;
+    }
+    return g_realActivate(window);
+}
+
 extern "C" __declspec(dllexport) void __fastcall ApplySettings(
     int scalingMode, int scalingFitMode, int scalingType, int scalingSubtype, float scaleFactor, uint8_t resizeBeforeScale, int sharpness,
     uint8_t vrs, int frameGenType, int frameGenSize, int frameGenMode, float frameGenMultiplier, float frameGenTarget, int frameGenFlowScale,
@@ -134,13 +177,21 @@ extern "C" __declspec(dllexport) void __fastcall ApplySettings(
     LOG_INFO("Core", "ApplySettings: scalingMode=%d fit=%d type=%d subtype=%d factor=%.2f sharpness=%d | frameGen type=%d size=%d mode=%d mult=%.2f target=%.1f flowScale=%d | capture=%d sync=%d maxLatency=%d queue=%d",
              scalingMode, scalingFitMode, scalingType, scalingSubtype, scaleFactor, sharpness, frameGenType, frameGenSize, frameGenMode, frameGenMultiplier,
              frameGenTarget, frameGenFlowScale, captureApi, syncMode, maxFrameLatency, queueTarget);
-    RealFrameHook::SettingsChanging();
-    if (g_realApplySettings)
+    // A rejected profile must neither alter the running WGC session nor leave
+    // its old settings authorized for the next activation.
+    auto& gate = RealFrameHook::Gate();
+    if (!gate.Apply(captureApi, [&] {
+        RealFrameHook::SettingsChanging();
         g_realApplySettings(scalingMode, scalingFitMode, scalingType, scalingSubtype, scaleFactor, resizeBeforeScale, sharpness, vrs, frameGenType,
                             frameGenSize, frameGenMode, frameGenMultiplier, frameGenTarget, frameGenFlowScale, clipCursor, adjustCursorSpeed, hideCursor,
                             scaleCursor, syncMode, maxFrameLatency, gsyncSupport, hdrSupport, captureApi, queueTarget, drawFps, gpuId, displayId,
                             cropLeft, cropTop, cropRight, cropBottom, multiDisplayMode, setupPhase);
-    RealFrameHook::SetSettings(frameGenType, captureApi, scalingType, hdrSupport != 0);
+        RealFrameHook::SetSettings(frameGenType, captureApi, scalingType, hdrSupport != 0);
+    })) {
+        if (const auto reason = gate.State(); eam::ScalingGate::Blocked(reason))
+            LOG_WARN("Core", "Rejected capture API %d. %s", captureApi, EamSupportText(reason));
+        return;
+    }
     eam::EventBus::Instance().Publish(EAM_EVENT_SETTINGS_APPLIED);
 }
 

@@ -124,6 +124,16 @@ static void PureChecks() {
     const auto hardware=MachineSummary(capture,machine,gpu);
     Check("status: multiple GPU readings are not attributed to the LS adapter", hardware.find("LS GPU: GPU A")!=std::string::npos&&hardware.find("CPU: Test CPU")!=std::string::npos&&hardware.find("not necessarily the LS GPU")!=std::string::npos);
 
+    capture.windowsBuild = 22631;
+    capture.scaling = EamFrameSupport::UnsupportedWindows;
+    Check("status: old Windows reports the build and hides prior WGC measurements",
+          CaptureSummary(capture).find("Windows build 22631 | scaling blocked") != std::string::npos &&
+          CaptureSummary(capture).find("WGC") == std::string::npos &&
+          CaptureObservation(capture,1000).find("24H2") != std::string::npos);
+    capture.scaling = EamFrameSupport::UnsupportedCapture;
+    Check("status: rejected API gives a recovery step without NR",
+          CaptureObservation(capture,1000).find("select WGC") != std::string::npos);
+
     const std::wstring tip = tray::TipText(L"");
     Check("tray tip: the product name and what a click does", tip == std::wstring(EAM_PRODUCT_SHORT_W) + L": click to open or close");
     Check("tray tip: the hotkey in brackets when there is one", tray::TipText(L"Ctrl+Shift+F12") == tip + L" (Ctrl+Shift+F12)");
@@ -212,6 +222,18 @@ int wmain(int argc, wchar_t** argv) {
     Check("...and hides it", Hidden() && WaitFor(WinHiddenNow, 2000));
     SendMessageW(hwnd, WM_HOTKEY, kHotkeyMsgId + 1, 0);
     Check("another hotkey id is ignored", Hidden());
+
+    if (mode.empty()) {
+        auto& gate = RealFrameHook::Gate();
+        gate.Initialize(EamLsRuntime::V330, 26100, true);
+        gate.Apply(1, [] {});
+        GuiManager::ShowScalingError(gate.StartError());
+        Check("a blocked start surfaces the hidden manager without any addons", WaitFor(WinVisibleNow, 2000));
+        gate.Apply(0, [] {});
+        Check("corrected profile clears the manager-wide error", !ScalingGate::Blocked(gate.State()));
+        if (Shown()) GuiManager::ToggleWindow();
+        WaitFor(WinHiddenNow, 2000);
+    }
 
     // closing hides, keeps the thread, and saves the placement
     GuiManager::ToggleWindow();

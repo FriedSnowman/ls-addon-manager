@@ -5,8 +5,10 @@ Short answers to the things people ask most. See the [README](../README.md) and 
 ## Before you install
 
 **What does it actually do to my Lossless Scaling?**
-Lossless Scaling loads a file called `Lossless.dll`. LS Addon Manager takes that name; Lossless Scaling's own file is kept as `Lossless_original.dll`, and the manager passes everything on to it. Nothing in Lossless Scaling is patched
-on disk, and uninstalling puts its own file back.
+Lossless Scaling loads a file called `Lossless.dll`. LS Addon Manager takes that name and keeps the original as `Lossless_original.dll`. The manager checks scaling requests before forwarding them to the original DLL. Uninstalling restores the original file.
+
+**Why is scaling blocked even with every addon off?**
+The manager requires **Windows 11 24H2 (build 26100) or newer** and **WGC** in the active profile. On earlier versions of Windows, [Lossless Scaling falls back to DXGI](https://store.steampowered.com/oldnews/?appgroupname=Lossless+Scaling&appids=993090&enddate=0&feed=steam_community_announcements) even if you select WGC. Check `winver` and turn off Windows compatibility mode for `LosslessScaling.exe`. Select **Capture API → WGC** in the game's profile and start scaling again. The manager also blocks unverified LS DLLs because the numeric capture settings differ between releases.
 
 **Does it touch my game?**
 No. It runs inside Lossless Scaling, not inside the game. (Whether a game's anti-cheat has an opinion about Lossless Scaling itself is between you and the game; the manager does not change that, and cannot promise anything about it.)
@@ -73,7 +75,7 @@ Turn on *Features → Lossless Scaling overrides*, then choose **Top left**, **T
 This project does not distribute or download it. Supply your own validated copy and select its existing path with **Browse** in the addon panel. The default is beside `LosslessScaling.exe`; browsing does not copy it. Other addons work without this model.
 
 **How is compatibility checked?**
-The new addon checks the LS runtime and queried NVIDIA optical-flow capabilities, then reports initialization or capture errors in its panel. Every capture waits for NR, including under overload and during initialization or rebuilding. Unsupported profiles and processing errors pause capture; disable NR to change an unsupported setup, or retry initialization after correcting a model error. Developer model/pipeline harnesses test the supported runtime independently; passing them does not establish gameplay quality.
+Once the manager accepts the Windows version, LS runtime and WGC profile, NR checks the frame generation mode, scaler and NVIDIA optical-flow capabilities. Every capture waits for NR, including during initialization or rebuilding. If NR pauses capture because of the frame generation mode or scaler, disable NR to change those settings. Retry initialization after correcting a model error.
 
 **Can I share what worked on my card?**
 Yes. Include the addon version, Lossless Scaling version, capture mode and a description of the result in an issue.

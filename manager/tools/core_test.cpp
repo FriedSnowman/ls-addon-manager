@@ -10,6 +10,7 @@
 #include "src/config/settings_backup.h"
 #include "src/core/d3d11_hook.h"
 #include "src/core/real_frame_hook.h"
+#include "src/core/scaling_gate.h"
 #include "src/core/instance_guard.h"
 #include "src/core/shader_hook.h"
 #include "eam/shader_identity.h"
@@ -659,6 +660,48 @@ static void TestResourceHook() {
     Check("...and replacement bytes handed out earlier are still readable", handedOut && std::string(handedOut) == two);
 }
 
+static void TestScalingGate() {
+    printf("== scaling admission before the first LS frame\n");
+    ScalingGate gate;
+    int applied = 0;
+    auto forward = [&] {
+        Check("cannot start during ApplySettings", gate.StartError() != nullptr);
+        ++applied;
+    };
+    for (unsigned build : {0u, 19045u, 22631u, 26099u}) {
+        gate.Initialize(EamLsRuntime::V330, build, true);
+        Check("old or unreadable Windows build blocks even a WGC profile", !gate.Apply(0, forward) &&
+              gate.State() == EamFrameSupport::UnsupportedWindows && strstr(gate.StartError(), "24H2"));
+    }
+    gate.Initialize(EamLsRuntime::V330, 26100, false);
+    Check("LS's effective Windows check can veto WGC", !gate.Apply(0, forward) && gate.StartError());
+    gate.Initialize(EamLsRuntime::Unknown, 26300, true);
+    Check("unverified LS cannot guess the API layout", !gate.Apply(0, forward) && !gate.Apply(1, forward) &&
+          gate.State() == EamFrameSupport::UnsupportedRuntime && applied == 0);
+    for (auto ls : {EamLsRuntime::V322, EamLsRuntime::V330}) {
+        const int wgc = ls == EamLsRuntime::V330 ? 0 : 1;
+        gate.Initialize(ls, ls == EamLsRuntime::V330 ? 26100 : 26300, true);
+        Check("an unset profile blocks activation", gate.StartError() != nullptr);
+        const int initial = applied;
+        for (int api : {1 - wgc, 2, -1, wgc + 256}) {
+            Check("invalid capture never reaches LS or arms a start", !gate.Apply(api, forward) &&
+                  applied == initial && gate.StartError() && strstr(gate.StartError(), "select WGC"));
+        }
+        Check("valid WGC recovers immediately", gate.Apply(wgc, forward) && applied == initial + 1 && !gate.StartError());
+        gate.ObserveStatus(2);
+        gate.ObserveStatus(1);
+        Check("a rejected change leaves the existing session stoppable", !gate.Apply(1 - wgc, forward) &&
+              applied == initial + 1 && !gate.StartError());
+        gate.ObserveStatus(0);
+        Check("after a stop the stale WGC profile cannot start", gate.StartError() != nullptr);
+        Check("a new rejection takes precedence over an in-flight WGC profile",
+              !gate.Apply(wgc, [&] { gate.Apply(1 - wgc, forward); }) && gate.StartError());
+        Check("WGC can be selected again", gate.Apply(wgc, forward) && !gate.StartError());
+        gate.Reset();
+        Check("shutdown forgets the last authorized start", gate.StartError() != nullptr);
+    }
+}
+
 // ---- the dispatch hook, on real D3D11 devices
 
 struct DispatchSeen { int pre = 0, post = 0; ID3D11DeviceContext* ctx = nullptr; void* shader = nullptr; bool skip = false; };
@@ -776,6 +819,7 @@ int main(int argc, char** argv) {
     WriteFile(A / "config.json", R"({"addons":{"beta":{"_enabled":false},"renamed_old":{"_enabled":false,"keep":"me"}},"global":{}})");
 
     setvbuf(stdout, nullptr, _IONBF, 0);
+    TestScalingGate();
     try { TestInstanceGuard(T); TestConfig(T); TestHost(T); TestDependencies(); TestFileIdentity(T); TestEvents(); TestFrozenAbi(); TestProbeGrids(); TestImages(); TestResourceHook(); TestDispatchHook(); } catch (const std::exception& e) { Check("the settings tests ran to the end", false, e.what()); }
 
     HostImpl host;

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Scaling now requires **Windows 11 24H2 (build 26100) or newer** and **Capture API → WGC** in a verified Lossless Scaling build. The manager shows an error before scaling starts, even when all addons are off. This prevents LS from silently switching to DXGI on older Windows versions.
+
 ## Build 8 (2026-12-19)
 
 - **LSFG 4 and Lossless Scaling 3.3.0.0.** Windows Graphics Capture (WGC) supports LSFG 4, LSFG 3 and frame generation off. Lossless Scaling 3.2.2.0 remains supported. If Steam replaced the manager, close Lossless Scaling and choose **Repair** in the installer.

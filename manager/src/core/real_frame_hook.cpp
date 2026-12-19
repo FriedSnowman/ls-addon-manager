@@ -1,4 +1,5 @@
 #include "real_frame_hook.h"
+#include "windows_version.h"
 #include "eam/ls_shaders.h"
 #include "../host/host_impl.h"
 #include "../addon/file_hash.h"
@@ -13,6 +14,7 @@ namespace RealFrameHook {
 namespace {
 std::atomic<uint64_t> settings{0}, serial{0}, epochs{0};
 std::atomic<EamLsRuntime> runtime{EamLsRuntime::Unknown};
+eam::ScalingGate gate;
 std::atomic<bool> runtimeChecked{false}, hookFailed{false};
 std::atomic<uint64_t> dispatches{0}, captures{0}, lastDispatch{0}, lastCapture{0}, settingsAt{0};
 std::mutex diagnosticMutex;
@@ -77,10 +79,18 @@ bool Transform(eam::HostImpl* host, ID3D11DeviceContext* ctx, ID3D11Texture2D* o
     return host->InvokeRealFrame(frame);
 }
 }
+eam::ScalingGate& Gate() { return gate; }
 void VerifyRuntime(HMODULE module) {
     wchar_t path[32768]{};
     runtime = module && GetModuleFileNameW(module,path,32768)
         ? EamIdentifyLs(eam::FileSHA256(path)) : EamLsRuntime::Unknown;
+    // Check the same predicate used by both verified DLLs. Compatibility mode
+    // can make LS choose DXGI even when the underlying Windows build is new.
+    using BuildCheck = bool (__fastcall*)(unsigned);
+    const auto check = runtime != EamLsRuntime::Unknown
+        ? reinterpret_cast<BuildCheck>(GetProcAddress(module, "IsWindowsBuildAtLeast")) : nullptr;
+    const auto build = eam::WindowsVersionInfo().dwBuildNumber;
+    gate.Initialize(runtime, build, check && check(eam::kMinimumWgcBuild));
     DWORD ignored=0;
     const DWORD size=GetFileVersionInfoSizeW(path,&ignored);
     std::vector<unsigned char> bytes(size);
@@ -90,6 +100,7 @@ void VerifyRuntime(HMODULE module) {
         char version[64];snprintf(version,sizeof version,"%u.%u.%u.%u",HIWORD(info->dwFileVersionMS),LOWORD(info->dwFileVersionMS),HIWORD(info->dwFileVersionLS),LOWORD(info->dwFileVersionLS));
         diagnostic.runtimeVersion=version;
     }
+    diagnostic.windowsBuild=build;
     runtimeChecked=true;
 }
 void SettingsChanging(){settings=0;settingsAt=GetTickCount64();support=EamFrameSupport::SettingsChanging;}
@@ -102,6 +113,7 @@ void SetSettings(int fg,int capture,int scaler,bool hdr) {
     { std::lock_guard<std::mutex> lock(diagnosticMutex);diagnostic.captureError.clear();diagnostic.width=0;diagnostic.height=0;diagnostic.format=0; }
 }
 EamFrameSupport Support(){
+    if (const auto state = gate.State(); eam::ScalingGate::Blocked(state)) return state;
     if(runtimeChecked && runtime==EamLsRuntime::Unknown)return EamFrameSupport::UnsupportedRuntime;
     if(hookFailed)return EamFrameSupport::HookUnavailable;
     return support.load();
@@ -124,6 +136,7 @@ void ObserveDevice(ID3D11Device* device) {
 Diagnostics GetDiagnostics() {
     std::lock_guard<std::mutex> lock(diagnosticMutex);auto d=diagnostic;
     const auto config=settings.load();d.configured=config!=0;d.fg=config&255;d.capture=(config>>8)&255;d.scaler=(config>>16)&255;d.hdr=((config>>24)&1)!=0;
+    d.scaling=gate.State();
     d.runtimeChecked=runtimeChecked;d.runtime=runtime;d.dispatches=dispatches;d.captures=captures;
     d.lastDispatch=lastDispatch;d.lastCapture=lastCapture;d.settingsAt=settingsAt;return d;
 }
