@@ -17,6 +17,8 @@ std::string WithLiveStatus(std::string counts, const std::string& who, const std
 std::string CaptureSummary(const RealFrameHook::Diagnostics& d) {
     std::string text=EAM_VERSION_STRING " | LS " + d.runtimeVersion;
     text+=d.runtimeChecked?(d.runtime!=EamLsRuntime::Unknown?" (verified)":" (unverified)"):" (not checked)";
+    if (d.windowsBuild) text += " | Windows build " + std::to_string(d.windowsBuild);
+    if (ScalingGate::Blocked(d.scaling)) return text + " | scaling blocked";
     if(!d.configured)return text+" | capture settings not yet applied";
     const auto api=EamDecodeCapture(d.runtime,d.capture);
     const auto mode=EamDecodeFg(d.runtime,d.fg);
@@ -41,6 +43,7 @@ std::string MachineSummary(const RealFrameHook::Diagnostics& d,const SystemStats
     return text;
 }
 std::string CaptureObservation(const RealFrameHook::Diagnostics& d,uint64_t now) {
+    if (ScalingGate::Blocked(d.scaling)) return EamSupportText(d.scaling);
     if(!d.hookError.empty())return d.hookError;
     if(!d.captureError.empty())return d.captureError;
     if(!d.configured)return "No applied capture profile observed; start scaling a game";

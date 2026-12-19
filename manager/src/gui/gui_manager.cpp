@@ -14,6 +14,7 @@
 #include "window/window_device.h"
 #include "../addon/addon_manager.h"
 #include "../config/config_manager.h"
+#include "../core/real_frame_hook.h"
 #include "../host/gpu_stats.h"
 #include "../log/logger.h"
 #include "../../sdk/include/eam/version.h"
@@ -37,6 +38,7 @@ namespace eam {
 namespace {
 
 constexpr const wchar_t* kWindowClass = L"LSAddonManagerClass";
+constexpr UINT kScalingError = WM_APP + 2;
 constexpr UINT_PTR kTrayTimer = 0x4C52;     // the tray icon could not be added (Explorer busy or just restarted): try again shortly
 constexpr UINT kTrayRetryMs = 2000;
 constexpr int kTrayTries = 30;
@@ -46,7 +48,7 @@ constexpr int kTrayTries = 30;
 struct Shell {
     AddonManager* manager = nullptr;
     std::function<void()> beforeAddons;   // run first on the window thread (see StartGuiThread)
-    HWND hwnd = nullptr;                    // set once the window and its device exist
+    std::atomic<HWND> hwnd{nullptr};        // also read on the LS activation thread
     std::atomic<bool> hidden{ false };      // closed to the tray: the window exists but is not shown, and nothing is drawn
     std::atomic<int> failFramesForTest{ 0 };
     int frameFailures = 0;                  // frames whose drawing threw, this session
@@ -158,6 +160,19 @@ LRESULT WINAPI WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         OnClose(hwnd);
         return 0;
 
+    case kScalingError:
+        // Re-read the decision in case the user already corrected the profile.
+        if (const char* error = RealFrameHook::Gate().StartError()) {
+            static ULONGLONG lastShown = 0;
+            const auto now = GetTickCount64();
+            if (!lastShown || now - lastShown >= 5000) {
+                lastShown = now;
+                ShowManager(true);
+                widgets::ToastShow(error, widgets::ToastType::Error, 5.0f);
+            }
+        }
+        return 0;
+
     case window::tray::kMessage:
         if (LOWORD(lParam) == WM_LBUTTONUP) {
             ShowManager(g.hidden);
@@ -206,6 +221,13 @@ void GuiManager::ApplyHotkey() {
 const char* GuiManager::HotkeyStatus() { return window::hotkey::Status(); }
 void GuiManager::ToggleWindow() { ShowManager(g.hidden); }
 bool GuiManager::WindowVisible() { return !g.hidden; }
+
+void GuiManager::ShowScalingError(const char* message) {
+    // LS can start from a hotkey or an automatic profile while the UI is hidden.
+    const HWND hwnd = g.hwnd;
+    if (hwnd && PostMessageW(hwnd, kScalingError, 0, 0)) return;
+    MessageBoxA(nullptr, message, EAM_PRODUCT_SHORT, MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+}
 
 void GuiManager::FailNextFramesForTest(int n) { g.failFramesForTest = n; }
 
@@ -358,6 +380,7 @@ DWORD WINAPI GuiManager::GuiThread(LPVOID /*lpParam*/) {
     ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext();
     g.device.Destroy();
+    g.hwnd = nullptr;
     DestroyWindow(hwnd);
     UnregisterClassW(kWindowClass, wc.hInstance);
     return 0;

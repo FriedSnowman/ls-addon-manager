@@ -694,6 +694,8 @@ static void TestScalingGate() {
               applied == initial + 1 && !gate.StartError());
         gate.ObserveStatus(0);
         Check("after a stop the stale WGC profile cannot start", gate.StartError() != nullptr);
+        Check("a new rejection takes precedence over an in-flight WGC profile",
+              !gate.Apply(wgc, [&] { gate.Apply(1 - wgc, forward); }) && gate.StartError());
         Check("WGC can be selected again", gate.Apply(wgc, forward) && !gate.StartError());
         gate.Reset();
         Check("shutdown forgets the last authorized start", gate.StartError() != nullptr);

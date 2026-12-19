@@ -43,9 +43,18 @@ widgets::StatusBarInfo BuildStatusLine(AddonManager* manager) {
     static std::string hardware;
     static ULONGLONG sampled=0;
     const auto now=GetTickCount64();
-    if(!sampled||now-sampled>=500) {
+    if(!sampled||now-sampled>=500||capture.scaling!=RealFrameHook::Gate().State()) {
         sampled=now;capture=RealFrameHook::GetDiagnostics();
         hardware=MachineSummary(capture,SystemStats::Instance().Get(),GpuStats::Instance().Get());
+    }
+    // A manager-wide refusal takes priority even if every addon is disabled.
+    if (ScalingGate::Blocked(capture.scaling)) {
+        info.reason = EamSupportText(capture.scaling);
+        info.level = 3;
+        info.stats = CaptureSummary(capture);
+        info.hardware = hardware;
+        info.details = StatusCounts(total, on);
+        return info;
     }
     if(live.addon=="DLSSNR02"&&live.text.rfind("Disabled",0)!=0&&info.level<2&&RealFrameHook::Support()==EamFrameSupport::Waiting&&capture.dispatches&&capture.captures==0&&now-capture.settingsAt>=3000) {
         info.reason="NR: "+CaptureObservation(capture,now)+"; restart scaling with WGC and a supported profile";info.level=2;

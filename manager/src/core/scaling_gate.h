@@ -8,15 +8,15 @@ namespace eam {
 inline constexpr unsigned kMinimumWgcBuild = 26100;
 
 // The proxy gates scaling independently of NR, addon loading and D3D hooks.
-// Only a completed, verified WGC ApplySettings arms the next start.
+// Only a completed, verified WGC ApplySettings permits the next start.
 class ScalingGate {
 public:
     void Initialize(EamLsRuntime runtime, unsigned build, bool lsAcceptsBuild) {
         runtime_ = runtime;
-        platform_ = build < kMinimumWgcBuild ? EamFrameSupport::UnsupportedWindows
-                  : runtime == EamLsRuntime::Unknown ? EamFrameSupport::UnsupportedRuntime
-                  : !lsAcceptsBuild ? EamFrameSupport::UnsupportedWindows
-                  : EamFrameSupport::Waiting;
+        if (build < kMinimumWgcBuild) platform_ = EamFrameSupport::UnsupportedWindows;
+        else if (runtime == EamLsRuntime::Unknown) platform_ = EamFrameSupport::UnsupportedRuntime;
+        else if (!lsAcceptsBuild) platform_ = EamFrameSupport::UnsupportedWindows;
+        else platform_ = EamFrameSupport::Waiting;
         Reset();
     }
 
@@ -26,6 +26,11 @@ public:
     }
 
     EamFrameSupport State() const { return state_.load(); }
+
+    static bool Blocked(EamFrameSupport state) {
+        return state == EamFrameSupport::UnsupportedWindows || state == EamFrameSupport::UnsupportedRuntime ||
+               state == EamFrameSupport::UnsupportedCapture;
+    }
 
     template <class Forward>
     bool Apply(int capture, Forward forward) {
@@ -37,8 +42,9 @@ public:
         }
         state_ = EamFrameSupport::SettingsChanging;
         forward();
-        state_ = EamFrameSupport::Ready;
-        return true;
+        // Never overwrite a rejection or shutdown received during the native call.
+        auto pending = EamFrameSupport::SettingsChanging;
+        return state_.compare_exchange_strong(pending, EamFrameSupport::Ready);
     }
 
     // Activate is a toggle. A stop must remain possible after a profile change.

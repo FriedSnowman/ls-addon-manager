@@ -3,6 +3,7 @@
 #include "../../addon/addon_manager.h"
 #include "../../config/config_manager.h"
 #include "../../config/settings_backup.h"
+#include "../../core/windows_version.h"
 #include "../../diag/diagnostics.h"
 #include "../../host/gpu_stats.h"
 #include "../../log/logger.h"
@@ -41,10 +42,7 @@ static std::string Utf8(const std::wstring& w) {
 }
 
 static std::string WindowsVersion() {
-    using RtlGetVersion_t = LONG (WINAPI*)(OSVERSIONINFOW*);
-    OSVERSIONINFOW v{ sizeof v };
-    if (HMODULE nt = GetModuleHandleW(L"ntdll.dll"))
-        if (auto f = (RtlGetVersion_t)GetProcAddress(nt, "RtlGetVersion")) f(&v);
+    const auto v = WindowsVersionInfo();
     char b[64]; snprintf(b, sizeof b, "Windows %lu.%lu build %lu", v.dwMajorVersion, v.dwMinorVersion, v.dwBuildNumber);
     return b;
 }
