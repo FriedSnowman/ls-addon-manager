@@ -1,7 +1,5 @@
 # Addon Manager for Lossless Scaling - REDUX
 
-**Lossless Scaling 3.3.0.0** is supported alongside 3.2.2.0. If Steam replaced the manager during the update, close Lossless Scaling and choose **Repair** in the updated installer. This keeps Steam's new DLL and backs up the old one.
-
 ![Build 1 manager UI preview with DLSS5 enabled](docs/images/build-1-manager.png)
 
 - **Completely new DLSS5 implementation**
