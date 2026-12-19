@@ -70,8 +70,17 @@ struct Test {
         return pixels;
     }
     std::vector<Pixel> Run(const std::vector<Pixel> &input, const PictureSettings &s, Encoding encoding,
-                           float whiteNits = 80, bool audit = false) {
+                           float whiteNits = 80, bool audit = false, const std::vector<Pixel> *capture = nullptr) {
         context->UpdateSubresource(source.Get(), 0, nullptr, input.data(), W * sizeof(Pixel), 0);
+        ComPtr<ID3D11Texture2D> original;
+        ComPtr<ID3D11ShaderResourceView> originalView;
+        if (capture) {
+            D3D11_TEXTURE2D_DESC d{};
+            source->GetDesc(&d);
+            D3D11_SUBRESOURCE_DATA data{capture->data(), W * sizeof(Pixel), 0};
+            Check(device->CreateTexture2D(&d, &data, &original), "Create signed capture");
+            Check(device->CreateShaderResourceView(original.Get(), nullptr, &originalView), "View signed capture");
+        }
         auto *cb = sentinel.Get();
         context->CSSetConstantBuffers(0, 1, &cb);
         ComPtr<ID3D11Query> query;
@@ -80,7 +89,7 @@ struct Test {
             Check(device->CreateQuery(&d, &query), "Create dispatch audit");
             context->Begin(query.Get());
         }
-        if (!picture.Apply(context.Get(), srv.Get(), uav.Get(), W, H, encoding, whiteNits, s)) {
+        if (!picture.Apply(context.Get(), srv.Get(), uav.Get(), W, H, encoding, whiteNits, s, originalView.Get())) {
             context->CSSetShader(copy.Get(), nullptr, 0);
             auto *view = srv.Get();
             auto *target = uav.Get();
@@ -223,6 +232,19 @@ int main(int argc, char **argv) {
         const float encoded = 1.055f * std::pow(linear, 1 / 2.4f) - .055f;
         Require(Near(out[0][0], encoded), "SDR exposure operated on encoded values");
         puts("PASS linear-light SDR/scRGB exposure, signed gamut, HDR headroom and bounded settings");
+
+        const auto wide = Flat({-.125f, 1.f, -.0625f, .375f});
+        auto edited = Flat({0, 2, 0, .375f});
+        edited[1] = {.5f, .5f, .5f, .375f};
+        edited[2] = {1, 0, 1, .375f};
+        edited[3] = {0, 0, 0, .375f};
+        out = test.Run(edited, s, Encoding::ScRgb, 80, true, &wide);
+        Require(Near(out[0][0], -.5f) && Near(out[0][1], 4) && Near(out[0][2], -.25f),
+                "Signed channels did not follow gain before exposure");
+        for (unsigned i : {1u, 2u, 3u})
+            for (unsigned c = 0; c < 3; ++c)
+                Require(Near(out[i][c], edited[i][c] * 2), "Removed colour leaked into grey, opposite hue or black");
+        puts("PASS signed capture contribution follows retained chroma in one dispatch");
 
         s = {};
         s.enabled = true;

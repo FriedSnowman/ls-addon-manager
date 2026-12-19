@@ -6,7 +6,7 @@
 namespace neural {
 bool Picture::Apply(ID3D11DeviceContext *ctx, ID3D11ShaderResourceView *source,
                     ID3D11UnorderedAccessView *target, unsigned width, unsigned height, Encoding encoding,
-                    float whiteNits, const PictureSettings &requested) {
+                    float whiteNits, const PictureSettings &requested, ID3D11ShaderResourceView *signedCapture) {
     if (!requested.enabled)
         return false;
     const auto s = requested.Bounded();
@@ -24,7 +24,8 @@ bool Picture::Apply(ID3D11DeviceContext *ctx, ID3D11ShaderResourceView *source,
     const float normalizer = .2126f * balance[0] + .7152f * balance[1] + .0722f * balance[2];
     for (unsigned c = 0; c < 3; ++c)
         values.gain[c] = std::exp2(s.exposure) * balance[c] / normalizer;
-    values.hdr = encoding == Encoding::ScRgb;
+    // 0 SDR, 1 direct scRGB, 2 composed scRGB with the signed capture in t1.
+    values.hdr = encoding == Encoding::ScRgb ? (signedCapture ? 2u : 1u) : 0u;
     values.referenceWhite =
         values.hdr && std::isfinite(whiteNits) ? std::clamp(whiteNits, 80.f, 1000.f) / 80.f : 1.f;
     values.contrast = s.contrast;
@@ -56,12 +57,13 @@ bool Picture::Apply(ID3D11DeviceContext *ctx, ID3D11ShaderResourceView *source,
     auto *cb = constants_.Get();
     ctx->CSSetConstantBuffers(0, 1, &cb);
     ctx->CSSetShader(shader_.Get(), nullptr, 0);
-    ctx->CSSetShaderResources(0, 1, &source);
+    ID3D11ShaderResourceView *inputs[] = {source, signedCapture};
+    ctx->CSSetShaderResources(0, 2, inputs);
     ctx->CSSetUnorderedAccessViews(0, 1, &target, nullptr);
     ctx->Dispatch((width + 7) / 8, (height + 7) / 8, 1);
-    ID3D11ShaderResourceView *none = nullptr;
+    ID3D11ShaderResourceView *none[2]{};
     ID3D11UnorderedAccessView *empty = nullptr;
-    ctx->CSSetShaderResources(0, 1, &none);
+    ctx->CSSetShaderResources(0, 2, none);
     ctx->CSSetUnorderedAccessViews(0, 1, &empty, nullptr);
     cb = previous.Get();
     ctx->CSSetConstantBuffers(0, 1, &cb);

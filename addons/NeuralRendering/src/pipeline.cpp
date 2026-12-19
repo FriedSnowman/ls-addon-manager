@@ -3,6 +3,7 @@
 #include "bridge.h"
 #include "initialize_guides.h"
 #include "scene_change.h"
+#include "scrgb_copy.h"
 #include <algorithm>
 
 namespace neural {
@@ -135,6 +136,9 @@ void Pipeline::Initialize(ID3D11Device *device, unsigned w, unsigned h, Encoding
     CloseHandle(handle);
     Check(opened, "Open completion fence");
     Check(device->CreateComputeShader(g_bridge, sizeof(g_bridge), nullptr, &bridge_), "Create capture bridge");
+    if (encoding == Encoding::ScRgb)
+        Check(device->CreateComputeShader(g_scrgb_copy, sizeof(g_scrgb_copy), nullptr, &scRgbCopy_),
+              "Create scRGB handoff shader");
     metrics_.width = w;
     metrics_.height = h;
     metrics_.workingWidth = std::max(1u, w * s.scalePercent / 100);
@@ -215,14 +219,16 @@ void Pipeline::Initialize(ID3D11Device *device, unsigned w, unsigned h, Encoding
     initialized_ = true;
     Mark(Stage::Idle);
 }
-void Pipeline::Copy(ID3D11DeviceContext *ctx, ID3D11ShaderResourceView *src, ID3D11UnorderedAccessView *dst) {
-    ctx->CSSetShader(bridge_.Get(), nullptr, 0);
-    ctx->CSSetShaderResources(0, 1, &src);
+void Pipeline::Copy(ID3D11DeviceContext *ctx, ID3D11ShaderResourceView *src, ID3D11UnorderedAccessView *dst,
+                    ID3D11ShaderResourceView *signedCapture) {
+    ctx->CSSetShader(signedCapture ? scRgbCopy_.Get() : bridge_.Get(), nullptr, 0);
+    ID3D11ShaderResourceView *inputs[] = {src, signedCapture};
+    ctx->CSSetShaderResources(0, 2, inputs);
     ctx->CSSetUnorderedAccessViews(0, 1, &dst, nullptr);
     ctx->Dispatch((metrics_.width + 7) / 8, (metrics_.height + 7) / 8, 1);
-    ID3D11ShaderResourceView *none = nullptr;
+    ID3D11ShaderResourceView *none[2]{};
     ID3D11UnorderedAccessView *empty = nullptr;
-    ctx->CSSetShaderResources(0, 1, &none);
+    ctx->CSSetShaderResources(0, 2, none);
     ctx->CSSetUnorderedAccessViews(0, 1, &empty, nullptr);
 }
 void Pipeline::ReadTimings(Slot &s) {
@@ -376,10 +382,15 @@ void Pipeline::Process(const EamRealFrame &frame, const CompositionSettings &set
     // Comparison keeps the manager's exact original copy, including negative scRGB
     // components that upstream composition deliberately clamps at its output.
     if (settings.apply) {
-        // Off/neutral uses the original copy shader, with no picture resources or extra GPU work.
-        if (!picture_.Apply(ctx, slot.output.srv.Get(), target.Get(), metrics_.width, metrics_.height,
-                            encoding_, settings.whiteNits, picture))
-            Copy(ctx, slot.output.srv.Get(), target.Get());
+        // Replace modes intentionally discard the capture. With both composition
+        // controls at zero, avoid even an FP16 round trip before grading.
+        const bool composed = settings.reversible != 2 && settings.reversible != 4;
+        const bool identity = composed && settings.detail == 0 && settings.colour == 0;
+        auto *source = identity ? original.Get() : slot.output.srv.Get();
+        auto *signedCapture = composed && !identity && encoding_ == Encoding::ScRgb ? original.Get() : nullptr;
+        if (!picture_.Apply(ctx, source, target.Get(), metrics_.width, metrics_.height,
+                            encoding_, settings.whiteNits, picture, signedCapture))
+            Copy(ctx, source, target.Get(), signedCapture);
     }
     Check(context->Signal(consumed11_.Get(), transfer), "Signal enhanced image consumed");
     slot.consumed = transfer;

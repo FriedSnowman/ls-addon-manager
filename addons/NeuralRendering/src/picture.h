@@ -63,7 +63,8 @@ inline bool PictureSettings::Active() const {
 class Picture {
   public:
     bool Apply(ID3D11DeviceContext *, ID3D11ShaderResourceView *, ID3D11UnorderedAccessView *, unsigned width,
-               unsigned height, Encoding, float whiteNits, const PictureSettings &);
+               unsigned height, Encoding, float whiteNits, const PictureSettings &,
+               ID3D11ShaderResourceView *signedCapture = nullptr);
     bool Allocated() const { return shader_ != nullptr; }
 
   private:
