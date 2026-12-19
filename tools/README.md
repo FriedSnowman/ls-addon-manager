@@ -31,6 +31,23 @@ Where a script needs your Lossless Scaling folder it takes `-LsDir` (or reads th
 | `make_echo_icon.py` | Draws the Echo icon (`manager/manager-icon.ico` and `.png`), each size on its own. |
 | `bmp2png.py` | BMP to PNG for a folder (needs Pillow). |
 
+## Comparing frame generation on moving tiles
+
+Run both patterns with the same resolution, frame rate, LSFG version and Flow Scale. The regular grid stresses motion estimation on repeating detail. The offset grid moves each tile's starting position by up to 9 pixels on each axis, then keeps that offset fixed. Both use the same colours, 20 × 20 tiles on a 40 px pitch and a continuous 2 px pan per input frame. Compare the same edges at the same point in the pan. A grid result alone cannot establish how a game will look.
+
+For a stock Lossless Scaling check, build the probe and run these commands from the repository root. Activate scaling with the normal hotkey while each test window has focus. Close the window to advance, or let it time out after 60 seconds.
+
+```powershell
+cmake --build manager/build --config Release --target eam_captureprobe
+$probe = '.\manager\build\Release\eam_captureprobe.exe'
+& $probe --source grid
+& $probe --source offset
+```
+
+`--source` only draws the input. It does not load the LS DLL or install hooks. The paired modes default to a 644 × 481 client at 30 fps. For 1440p set `EAM_PROBE_WIDTH=2560` and `EAM_PROBE_HEIGHT=1440`. Use `EAM_PROBE_HZ` to change the input rate.
+
+For the instrumented DLL probe, set `EAM_PROBE_PATTERN` to `grid` or `offset` and use the usual DLL arguments. With no pattern selected, the original resetting grid remains the default. The separate `EAM_PROBE_PACING=1` test requires its moving bar. The offline core suite checks both tile layouts and the pan across wrap boundaries.
+
 ## Building an installer
 
 With CMake and the Visual Studio 2022 C++ tools available, run:

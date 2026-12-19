@@ -22,7 +22,7 @@ $nrBuild = "$root\addons\Upscalers\build"
 
 # name, the changed paths that start it (regular expressions on forward-slash paths), and what it builds and runs
 $suites = [ordered]@{
-    core      = @{ When = '^manager/(src|sdk)/|^manager/CMakeLists|^manager/tools/(core_test|test_addon|install_test|abi_)';
+    core      = @{ When = '^manager/(src|sdk)/|^manager/CMakeLists|^manager/tools/(core_test|test_addon|install_test|abi_|probe_grid|capture_probe)';
                    Build = @('manager', 'Lossless', 'eam_coretest', 'eam_installtest');
                    Runs = @(@('core (addon handling, host, hooks)', "$mgr\eam_coretest.exe", @()), @('exit with the GPU sampler running', "$mgr\eam_coretest.exe", @('abrupt-gpu')),
                             @('install (addons, backups, diagnostics)', "$mgr\eam_installtest.exe", @())) }

@@ -20,6 +20,7 @@
 #include <vector>
 #include <algorithm>
 #include "pacing_probe.h"
+#include "probe_grid.h"
 using Microsoft::WRL::ComPtr;
 namespace {
 bool NeuralFrame(const EamRealFrame&,void*);
@@ -174,27 +175,78 @@ LRESULT CALLBACK Window(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
 using Apply=void(__fastcall*)(int,int,int,int,float,uint8_t,int,uint8_t,int,int,int,float,float,int,uint8_t,uint8_t,uint8_t,uint8_t,int,int,uint8_t,uint8_t,int,int,uint8_t,int,int,int,int,int,int,uint8_t,int);
 }
 int wmain(int argc,wchar_t** argv) {
-    if(argc<2){puts("usage: eam_captureprobe <original LS DLL> [fg=1] [capture=WGC]");return 2;}
+    if(argc<2){puts("usage: eam_captureprobe <original LS DLL> [fg=1] [capture=WGC]\n"
+                    "       eam_captureprobe --source [grid|offset]");return 2;}
     setvbuf(stdout,nullptr,_IONBF,0);SetProcessDPIAware();CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
-    if(!wcscmp(argv[1],L"--source")) {
-        WNDCLASSW wc{};wc.lpfnWndProc=Window;wc.hInstance=GetModuleHandleW(nullptr);wc.lpszClassName=L"EamCaptureProbeSource";RegisterClassW(&wc);
-        const bool paced=pacing::Env("EAM_PROBE_PACING",0)!=0;
-        const int sw=pacing::Env("EAM_PROBE_WIDTH",660),sh=pacing::Env("EAM_PROBE_HEIGHT",520);
-        HWND w=CreateWindowW(wc.lpszClassName,L"LS capture pipeline source",(paced?WS_POPUP:WS_OVERLAPPEDWINDOW)|WS_VISIBLE,0,0,sw,sh,nullptr,nullptr,wc.hInstance,nullptr);
+    const bool source = !wcscmp(argv[1], L"--source");
+    const bool paced = pacing::Env("EAM_PROBE_PACING", 0) != 0;
+    wchar_t patternEnv[32]{};
+    const DWORD length = GetEnvironmentVariableW(L"EAM_PROBE_PATTERN", patternEnv, 32);
+    const wchar_t* pattern = source && argc > 2 ? argv[2] : (length < 32 ? patternEnv : L"invalid");
+    const bool comparison = *pattern != 0;
+    const bool offset = !wcscmp(pattern, L"offset");
+    if ((comparison && !offset && wcscmp(pattern, L"grid")) || (source && argc > 3)) {
+        puts("Expected grid or offset for the capture pattern.");
+        return 2;
+    }
+    if (comparison && paced) {
+        puts("EAM_PROBE_PACING requires the moving bar. Disable it for grid comparisons.");
+        return 2;
+    }
+    if (comparison) printf("Capture pattern: %ls\n", pattern);
+    if(source) {
+        WNDCLASSW wc{};wc.lpfnWndProc=comparison?DefWindowProcW:Window;wc.hInstance=GetModuleHandleW(nullptr);wc.lpszClassName=L"EamCaptureProbeSource";RegisterClassW(&wc);
+        const int sw = pacing::Env("EAM_PROBE_WIDTH", comparison ? 644 : 660);
+        const int sh = pacing::Env("EAM_PROBE_HEIGHT", comparison ? 481 : 520);
+        const int hz = pacing::Env("EAM_PROBE_HZ", comparison ? 30 : 60);
+        if (sw <= 0 || sh <= 0 || hz <= 0 || (paced && sw <= 384)) return 2;
+        const DWORD style = paced ? WS_POPUP : WS_OVERLAPPEDWINDOW;
+        RECT bounds{0, 0, sw, sh};
+        if (comparison && !AdjustWindowRect(&bounds, style, FALSE)) return 1;
+        const wchar_t* title = !comparison ? L"LS capture pipeline source" :
+            offset ? L"LS capture - fixed tile offsets" : L"LS capture - regular grid";
+        HWND w=CreateWindowW(wc.lpszClassName,title,style|WS_VISIBLE,0,0,bounds.right-bounds.left,bounds.bottom-bounds.top,nullptr,nullptr,wc.hInstance,nullptr);
+        if (!w) return 1;
         DXGI_SWAP_CHAIN_DESC sd{};sd.BufferDesc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;sd.BufferCount=2;sd.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT;sd.OutputWindow=w;sd.SampleDesc.Count=1;sd.Windowed=TRUE;sd.SwapEffect=DXGI_SWAP_EFFECT_FLIP_DISCARD;
         ComPtr<ID3D11Device> device;ComPtr<ID3D11DeviceContext> context;ComPtr<IDXGISwapChain> swap;
         if(FAILED(D3D11CreateDeviceAndSwapChain(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,0,nullptr,0,D3D11_SDK_VERSION,&sd,&swap,&device,nullptr,&context)))return 1;
         ComPtr<ID3D11Texture2D> back;swap->GetBuffer(0,IID_PPV_ARGS(&back));ComPtr<ID3D11RenderTargetView> rt;device->CreateRenderTargetView(back.Get(),nullptr,&rt);ComPtr<ID3D11DeviceContext1> c1;context.As(&c1);
+        ComPtr<ID3D11Texture2D> strip;
+        if (comparison) {
+            D3D11_TEXTURE2D_DESC desc{};
+            back->GetDesc(&desc);
+            if (desc.Width != unsigned(sw) || desc.Height != unsigned(sh)) {
+                printf("Requested %dx%d client, got %ux%u\n", sw, sh, desc.Width, desc.Height);
+                return 1;
+            }
+            const auto pixels = probe_grid::MakeStrip(
+                offset ? probe_grid::Pattern::Offset : probe_grid::Pattern::Regular, sh);
+            desc.Width = probe_grid::Period;
+            desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+            desc.Usage = D3D11_USAGE_IMMUTABLE;
+            D3D11_SUBRESOURCE_DATA initial{pixels.data(), desc.Width * 4, 0};
+            if (FAILED(device->CreateTexture2D(&desc, &initial, &strip))) return 1;
+            printf("Grid source %dx%d at %d Hz, %u px/frame\n", sw, sh, hz, probe_grid::Step);
+        }
         pacing::Workload load;load.Init(device.Get());
         HANDLE timer=CreateWaitableTimerExW(nullptr,nullptr,2,TIMER_ALL_ACCESS);
-        double next=pacing::Now();const double period=1.0/pacing::Env("EAM_PROBE_HZ",60);
+        if (comparison && !timer) return 1;
+        double next=pacing::Now();const double period=1.0/hz;
         const ULONGLONG until=GetTickCount64()+60000;
         while(IsWindow(w)&&GetTickCount64()<until){MSG msg;while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){TranslateMessage(&msg);DispatchMessageW(&msg);}++frame;
             load.Run(context.Get());
-            const float black[4]={0.02f,0.02f,0.02f,1};context->ClearRenderTargetView(rt.Get(),black);
-            if(paced){const float white[4]={.95f,.95f,.95f,1};const int x=128+(frame*16)%unsigned(sw-384);D3D11_RECT bar{x,sh/4,x+96,sh*3/4};c1->ClearView(rt.Get(),white,&bar,1);}
-            else for(int y=0;y<480;y+=40)for(int x=0;x<640;x+=40){D3D11_RECT tile{x+(int)(frame%40),y,x+20+(int)(frame%40),y+20};const float color[4]={(x%255)/255.f,(y%255)/255.f,0.7f,1};c1->ClearView(rt.Get(),color,&tile,1);}swap->Present(0,0);
-            if(paced&&timer){next+=period;const double wait=next-pacing::Now();if(wait>0){LARGE_INTEGER due;due.QuadPart=-LONGLONG(wait*10000000);SetWaitableTimer(timer,&due,0,nullptr,nullptr,FALSE);WaitForSingleObject(timer,1000);}else next=pacing::Now();}
+            if (comparison) {
+                probe_grid::ForEachSpan(frame - 1, sw, [&](UINT src, UINT dst, UINT count) {
+                    const D3D11_BOX box{src, 0, 0, src + count, UINT(sh), 1};
+                    context->CopySubresourceRegion(back.Get(), 0, dst, 0, 0, strip.Get(), 0, &box);
+                });
+            } else {
+                const float black[4]={0.02f,0.02f,0.02f,1};context->ClearRenderTargetView(rt.Get(),black);
+                if(paced){const float white[4]={.95f,.95f,.95f,1};const int x=128+(frame*16)%unsigned(sw-384);D3D11_RECT bar{x,sh/4,x+96,sh*3/4};c1->ClearView(rt.Get(),white,&bar,1);}
+                else for(int y=0;y<480;y+=40)for(int x=0;x<640;x+=40){D3D11_RECT tile{x+(int)(frame%40),y,x+20+(int)(frame%40),y+20};const float color[4]={(x%255)/255.f,(y%255)/255.f,0.7f,1};c1->ClearView(rt.Get(),color,&tile,1);}
+            }
+            swap->Present(0,0);
+            if((paced||comparison)&&timer){next+=period;const double wait=next-pacing::Now();if(wait>0){LARGE_INTEGER due;due.QuadPart=-LONGLONG(wait*10000000);SetWaitableTimer(timer,&due,0,nullptr,nullptr,FALSE);WaitForSingleObject(timer,1000);}else next=pacing::Now();}
             else Sleep(16);}
         if(timer)CloseHandle(timer);return 0;
     }

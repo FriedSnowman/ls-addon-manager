@@ -16,6 +16,7 @@
 #include <bcrypt.h>
 #include "src/gui/icon_loader.h"
 #include "abi_v1_0.h"
+#include "probe_grid.h"
 #include "src/event/event_system.h"
 #include "src/host/gpu_stats.h"
 #include "src/host/host_impl.h"
@@ -556,6 +557,57 @@ static void TestFrozenAbi() {
     Check("Log and SaveConfig return", true);
 }
 
+static void TestProbeGrids() {
+    using namespace probe_grid;
+    const auto regular = MakeStrip(Pattern::Regular, 481);
+    const auto offset = MakeStrip(Pattern::Offset, 481);
+    Check("offset tiles are distinct and repeat across runs",
+          regular != offset && offset == MakeStrip(Pattern::Offset, 481));
+
+    // Each 40x40 cell, centred on an interior tile, must still contain one
+    // solid 20x20 square with its original colour. Only its origin may move.
+    for (const auto* strip : {&regular, &offset}) {
+        bool valid = true;
+        int minX = 10, maxX = -10, minY = 10, maxY = -10;
+        for (int y = 40; y <= 440; y += 40) {
+            for (int x = 0; x < int(Period); x += 40) {
+                const uint32_t colour = 0xffb30000u | ((y % 255) << 8) | (x % 255);
+                int count = 0, left = 0, top = 0;
+                for (int j = -10; j < 30; ++j) for (int i = -10; i < 30; ++i) {
+                    const auto pixel = (*strip)[(y + j) * Period + (x + i + int(Period)) % Period];
+                    if (pixel == Background) continue;
+                    if (count == 0) { left = i; top = j; }
+                    ++count;
+                    valid &= pixel == colour && i >= left && i < left + 20 && j < top + 20;
+                }
+                valid &= count == 400 && abs(left) <= 9 && abs(top) <= 9;
+                minX = (std::min)(minX, left);
+                maxX = (std::max)(maxX, left);
+                minY = (std::min)(minY, top);
+                maxY = (std::max)(maxY, top);
+            }
+        }
+        if (strip == &regular)
+            Check("regular grid geometry", valid && !minX && !maxX && !minY && !maxY);
+        else
+            Check("fixed offsets within nine pixels on both axes", valid && minX < maxX && minY < maxY);
+    }
+
+    // Check the actual copy coordinates across a tile boundary, a complete
+    // strip wrap and a 1440p viewport wider than one strip.
+    bool continuous = true;
+    for (unsigned frame : {0u, 1u, 19u, 20u, 21u, 1019u, 1020u, 1021u}) {
+        unsigned copied = 0;
+        ForEachSpan(frame, 2560, [&](unsigned src, unsigned dst, unsigned count) {
+            continuous &= dst == copied && count && src + count <= Period;
+            continuous &= (src + frame * 2) % Period == dst % Period;
+            copied += count;
+        });
+        continuous &= copied == 2560;
+    }
+    Check("both grids pan two pixels per frame without gaps or a reset", continuous);
+}
+
 // ---- images for addons' panels (API 1.2), made on the window's device
 
 static void TestImages() {
@@ -724,7 +776,7 @@ int main(int argc, char** argv) {
     WriteFile(A / "config.json", R"({"addons":{"beta":{"_enabled":false},"renamed_old":{"_enabled":false,"keep":"me"}},"global":{}})");
 
     setvbuf(stdout, nullptr, _IONBF, 0);
-    try { TestInstanceGuard(T); TestConfig(T); TestHost(T); TestDependencies(); TestFileIdentity(T); TestEvents(); TestFrozenAbi(); TestImages(); TestResourceHook(); TestDispatchHook(); } catch (const std::exception& e) { Check("the settings tests ran to the end", false, e.what()); }
+    try { TestInstanceGuard(T); TestConfig(T); TestHost(T); TestDependencies(); TestFileIdentity(T); TestEvents(); TestFrozenAbi(); TestProbeGrids(); TestImages(); TestResourceHook(); TestDispatchHook(); } catch (const std::exception& e) { Check("the settings tests ran to the end", false, e.what()); }
 
     HostImpl host;
     int loadedEvents = 0, unloadedEvents = 0;
