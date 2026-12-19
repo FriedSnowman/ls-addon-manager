@@ -1,4 +1,5 @@
-// FrameTap: reads Lossless Scaling's compute passes (every Dispatch, on its render thread) and decides when Neural Rendering gets a frame.
+// FrameTap tracks real frames for the standalone upscalers. LSFG 4 has a
+// dedicated capture shader and does not expose LSFG 3's packed flow layout.
 //
 // LSFG 3, per real frame: a capture pass that reads the newly captured frame and builds a luma pyramid (the TAP), flow passes from coarse to fine,
 // then one pass per generated frame. The TAP is found automatically by the shape of what is bound (or set by hand in the panel). Neural Rendering
@@ -8,6 +9,7 @@
 // and where each sits between two real frames.
 #pragma once
 #include <d3d11.h>
+#include <eam/ls_shaders.h>
 #include <cstdint>
 #include <mutex>
 #include <string>
@@ -72,7 +74,9 @@ public:
     void SetFreshFlow(bool on);
 
     // Every dispatch on Lossless Scaling's render thread, before it runs. Fills `d`; true when Neural Rendering should run on d.frame now.
-    bool Observe(ID3D11DeviceContext* ctx, uint32_t x, uint32_t y, uint32_t z, TapDecision& d);
+    bool Observe(ID3D11DeviceContext* ctx, uint32_t x, uint32_t y, uint32_t z, TapDecision& d,
+                 const eam::ShaderSha256& shader = {});
+    bool IsLsfg4() const { return m_lsfg4; } // render thread
     // Every present of Lossless Scaling's swap chain.
     PresentInfo NotePresent();
     // The flow LSFG wrote most recently (AddRef'd; the caller releases).
@@ -109,6 +113,7 @@ private:
     void ReleaseAll();
 
     mutable std::mutex m_mu;
+    bool m_lsfg4 = false;
 
     // roles and the table of passes
     std::unordered_map<uint64_t, DispatchEntry> m_table;

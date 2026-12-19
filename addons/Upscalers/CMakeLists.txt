@@ -105,7 +105,7 @@ add_dependencies(nr_sreval FSR3UPSC)   # (AMD's runtime, in the build's fsr fold
 
 # ---- offline test of the frame tap (which pass is the capture, the motion hand-over, presents); a D3D11 device, no model, no SDK at run time ----
 add_executable(nr_taptest tools/tap_test.cpp src/addon/frame_tap.cpp)
-target_include_directories(nr_taptest PRIVATE src)
+target_include_directories(nr_taptest PRIVATE src ../../manager/sdk/include)
 target_link_libraries(nr_taptest PRIVATE d3d11)
 
 add_executable(nr_nistest tools/nis_test.cpp src/addon/nis_pass.cpp)

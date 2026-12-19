@@ -412,16 +412,17 @@ bool ScalerPass(ID3D11DeviceContext* ctx, uint32_t x, uint32_t y, uint32_t z) {
     // Feature creation can fail asynchronously after Init reported ready. A
     // failed engine is no longer ready, so the ready-only branch cannot report it.
     if (!g_srStarting && g_sr.IsFailed()) SetStatus(g_sr.LastError(), 3);
-    g_passStep = "in the pass";
+    g_passStep = "looking for the NIS pass";
+    NisPass pass;
+    eam::ShaderSha256 shader{};
+    const bool nis = FindNisPass(ctx, x, y, z, pass, [](const char* m) { Log("%s", m); }, &shader);
     TapDecision d;
-    g_tap.Observe(ctx, x, y, z, d);   // the flow and the real frames (nothing is handed to a model here)
+    g_tap.Observe(ctx, x, y, z, d, shader);
     if (d.isTap) { if (g_nisSinceTap) g_nisPerFrame = g_nisSinceTap; g_nisSinceTap = 0; NoteRealFrame(); }
     ReleaseDecision(d);
     LogPassTable();
 
-    NisPass pass;
-    g_passStep = "looking for the NIS pass";
-    if (!FindNisPass(ctx, x, y, z, pass, [](const char* m) { Log("%s", m); })) {
+    if (!nis) {
         if (NisLayoutRefused())   // NIS is chosen, but for a window it scales into part of the screen in a way that cannot be followed
             SetScalerBlocked("Lossless Scaling scales this window into part of the screen in a way the upscaler cannot follow yet, so NIS stays. "
                              "A window of the screen's shape (16:9 on a 16:9 screen) or full screen works. The Logs tab has the details: please report it.");
@@ -512,6 +513,7 @@ bool ScalerPass(ID3D11DeviceContext* ctx, uint32_t x, uint32_t y, uint32_t z) {
                     }
                 }
                 uint32_t fw = 0, fh = 0;
+                if (motion == 1 && g_tap.IsLsfg4()) motion = 0; // measure from frames, preserve the saved LSFG 3 preference
                 ID3D11Resource* flow = motion == 1 ? g_tap.NewestFlow(fw, fh) : nullptr;
                 const float fraction = g_nisPerFrame > 1 ? 1.0f / g_nisPerFrame : 1.0f;
                 t_ownWork = true;

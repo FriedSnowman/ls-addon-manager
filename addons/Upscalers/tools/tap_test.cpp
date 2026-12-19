@@ -97,6 +97,21 @@ int main() {
     const ULONG baseFrame = l.frame[0].Refs(), baseFlow = l.flowFine[0].Refs();
 
     {
+        FrameTap tap;
+        RunFrame(tap, l, 0);
+        TapDecision d;
+        tap.Observe(g_ctx, 20, 12, 1, d, eam::ls::Lsfg4Capture);
+        Check("LSFG 4 capture is counted on its first dispatch", tap.IsLsfg4() && d.isTap && tap.Taps() == 2);
+        Pass(tap, {{4, &l.flowCoarse[0]}}, {{0, &l.flowFine[1]}}, 40, 23, d);
+        uint32_t w=0,h=0;
+        auto* flow=tap.NewestFlow(w,h);
+        Check("LSFG 4 neither reuses old flow nor treats intermediate textures as flow", !flow && !d.isTap);
+        if(flow)flow->Release();
+        tap.Observe(g_ctx, 160, 90, 1, d, eam::ls::Lsfg3Capture);
+        Check("switching back restores LSFG 3 recognition", !tap.IsLsfg4());
+    }
+
+    {
         printf("== finding the capture pass, and this frame's own motion (the default)\n");
         FrameTap tap;
         std::vector<FrameResult> r;

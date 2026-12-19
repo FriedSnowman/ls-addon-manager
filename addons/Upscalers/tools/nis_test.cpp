@@ -59,8 +59,9 @@ int main() {
         unsigned warnings=0;auto log=[&](const char*){++warnings;};
         bind(input,output,cb.Get());
         check("untagged shader cannot replace NIS",!nr::FindNisPass(context.Get(),20,20,1,pass,log));nr::ReleaseNisPass(pass);
-        eam::ShaderSha256 other{};tag(&other);
-        check("unrelated shader with NIS bindings cannot replace a whole frame",!nr::FindNisPass(context.Get(),20,20,1,pass,log));nr::ReleaseNisPass(pass);
+        eam::ShaderSha256 other{}, observed{};other[0]=42;tag(&other);
+        check("unrelated shader with NIS bindings cannot replace a whole frame",!nr::FindNisPass(context.Get(),20,20,1,pass,log,&observed));nr::ReleaseNisPass(pass);
+        check("frame tracker sees the non-NIS identity",observed==other);
         tag(&nis);
         check("verified whole-frame NIS is accepted",nr::FindNisPass(context.Get(),20,20,1,pass,log)&&pass.inW==320&&pass.outW==640);nr::ReleaseNisPass(pass);
         const char hdrIdentity[]="706e76dcb5b725b0dc3c0368fac0135e2fffab60357277ddfe05c37c0ade657a";

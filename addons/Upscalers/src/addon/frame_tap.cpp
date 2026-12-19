@@ -148,6 +148,7 @@ void FrameTap::ReleaseAll() {
 void FrameTap::Reset() {
     std::lock_guard<std::mutex> lk(m_mu);
     ReleaseAll();
+    m_lsfg4 = false;
     m_flowNewW = m_flowNewH = 0; m_flowNewArea = 0; m_flowLastW = m_flowLastH = 0;
     m_heldSlot = -1; m_handOverNext = false; m_lastGatedTick = ~0ull; m_dropStreak = 0;
     m_presentsSinceTap = 0; m_genSincePresent = false; m_perFrame = 0; m_realFirst = false;
@@ -292,9 +293,23 @@ void FrameTap::OnFlowPass(const Bound& b) {
     if (m_held && area >= (uint64_t)m_flowLastW * m_flowLastH) m_handOverNext = true;
 }
 
-bool FrameTap::Observe(ID3D11DeviceContext* ctx, uint32_t x, uint32_t y, uint32_t z, TapDecision& d) {
+bool FrameTap::Observe(ID3D11DeviceContext* ctx, uint32_t x, uint32_t y, uint32_t z, TapDecision& d,
+                       const eam::ShaderSha256& shader) {
     d = {};
     ++m_dispatches;
+    // LSFG 4 builds its pyramid and a full-size colour history together, so
+    // the LSFG 3 shape heuristic would miss the capture and could take a
+    // generated HDR image for a flow field. Count only the known capture.
+    if (shader == eam::ls::Lsfg4Capture) {
+        if (!m_lsfg4) { Reset(); m_lsfg4 = true; }
+        d.isTap = true;
+        ++m_taps;
+        return false;
+    }
+    if (m_lsfg4) {
+        if (shader != eam::ls::Lsfg3Capture) return false;
+        Reset();
+    }
     const Bound b(ctx, x, y, z);
     const uint64_t key = b.sig.Hash();
     bool run = false;

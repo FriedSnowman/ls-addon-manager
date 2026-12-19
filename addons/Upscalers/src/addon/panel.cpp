@@ -69,6 +69,7 @@ void DrawPanel() {
     }
     const char* motions[]={"Measured from frames", "LSFG flow", "None"};
     changed |= ImGui::Combo("Motion",&c.motionSource,motions,3);
+    if (c.motionSource == 1) ImGui::TextWrapped("With LSFG 4, motion is measured from frames.");
     if (kScalerAddon && eam::ui::SectionHeader("Upscaling")) {
         const ScalerView v = GetScalerView();
         const char* const U = kUpscalerName;
