@@ -129,10 +129,11 @@ bool FgEngine::InitGuard() {
     return true;
 }
 
-bool FgEngine::Init(const LUID& card, const std::wstring& runtimeDll, uint32_t w, uint32_t h, DXGI_FORMAT fmt, bool hdr, LogFn log) {
+bool FgEngine::Init(const LUID& card, const std::wstring& runtimeDll, uint32_t w, uint32_t h, DXGI_FORMAT fmt, FrameEncoding encoding, LogFn log) {
     Shutdown();
     m_log = std::move(log); m_error.clear();
-    m_card = card; m_w = w; m_h = h; m_fmt = fmt; m_hdr = hdr;
+    m_card = card; m_w = w; m_h = h; m_fmt = fmt; m_encoding = encoding;
+    const bool hdr = encoding != FrameEncoding::Sdr;
     IDXGIFactory4* factory = nullptr; IDXGIAdapter1* adapter = nullptr;
     if (FAILED(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory)))) return Fail("no DXGI factory");
     const HRESULT ha = factory->EnumAdapterByLuid(card, IID_PPV_ARGS(&adapter)); factory->Release();
@@ -257,8 +258,9 @@ void FgEngine::ReadSlot(int slot) {
 }
 
 bool FgEngine::Generate(ID3D12Resource* in, ID3D12Fence* copied, uint64_t n, ID3D12Resource* out, ID3D12Fence* made, uint64_t madeValue, float frameMs, bool reset,
-                        uint32_t encoding, float whiteNits, bool guard) {
+                        float whiteNits, bool guard) {
     if (!m_ready) return false;
+    const uint32_t encoding = static_cast<uint32_t>(m_encoding);
     for (int s = 0; s < kSlots; ++s) ReadSlot(s);   // what has finished since
     const int slot = static_cast<int>(m_runs % kSlots);
     if (!WaitFence(m_slotValue[slot], 100)) {   // (its work from kSlots frames ago: long done, unless the GPU is swamped)
@@ -291,8 +293,9 @@ bool FgEngine::Generate(ID3D12Resource* in, ID3D12Fence* copied, uint64_t n, ID3
         ffxDispatchDescFrameGeneration gen{}; gen.header.type = FFX_API_DISPATCH_DESC_TYPE_FRAMEGENERATION;
         gen.commandList = m_list; gen.presentColor = ffxApiGetResourceDX12(in, FFX_API_RESOURCE_STATE_COMPUTE_READ);
         gen.outputs[0] = ffxApiGetResourceDX12(m_made, FFX_API_RESOURCE_STATE_UNORDERED_ACCESS); gen.numGeneratedFrames = 1; gen.reset = first;
-        gen.backbufferTransferFunction = !m_hdr ? FFX_API_BACKBUFFER_TRANSFER_FUNCTION_SRGB
-                                       : m_fmt == DXGI_FORMAT_R16G16B16A16_FLOAT ? FFX_API_BACKBUFFER_TRANSFER_FUNCTION_SCRGB : FFX_API_BACKBUFFER_TRANSFER_FUNCTION_PQ;
+        gen.backbufferTransferFunction = m_encoding == FrameEncoding::Hdr10 ? FFX_API_BACKBUFFER_TRANSFER_FUNCTION_PQ
+                                       : m_encoding == FrameEncoding::ScRgb ? FFX_API_BACKBUFFER_TRANSFER_FUNCTION_SCRGB
+                                       : FFX_API_BACKBUFFER_TRANSFER_FUNCTION_SRGB;
         gen.minMaxLuminance[0] = 0.0f; gen.minMaxLuminance[1] = 0.0f;   // (as FidelityFX's swap chain gives them without HDR metadata)
         gen.generationRect = { 0, 0, static_cast<int>(m_w), static_cast<int>(m_h) }; gen.frameID = m_frameId;
         ok = m_ffx->fn.Dispatch(&m_ffx->ctx, &gen.header) == FFX_API_RETURN_OK;

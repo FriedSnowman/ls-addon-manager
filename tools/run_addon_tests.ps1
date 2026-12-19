@@ -58,10 +58,11 @@ $suites = [ordered]@{
                             @('Multipass histories and failure retirement', "$root\addons\NeuralRendering\build\Release\neural_multipasstest.exe", @()),
                             @('Picture controls and zero-work bypass', "$root\addons\NeuralRendering\build\Release\neural_picturetest.exe", @())) }
     scalers   = @{ When = '^addons/Upscalers/|^manager/sdk/';
-                   Build = @('scalers', 'nr_taptest', 'nr_nistest', 'nr_statustest', 'nr_rectest', 'nr_lsrec', 'DLSS4DLAA', 'FSR3UPSC');
+                   Build = @('scalers', 'nr_taptest', 'nr_nistest', 'nr_hdrtest', 'nr_statustest', 'nr_rectest', 'nr_lsrec', 'DLSS4DLAA', 'FSR3UPSC');
                    Runs = @(@('Recorder codec and file', "$nrBuild\Release\nr_rectest.exe", @()),
                             @('Scaler frame observer', "$nrBuild\Release\nr_taptest.exe", @()),
                             @('NIS shader and viewport isolation', "$nrBuild\Release\nr_nistest.exe", @()),
+                            @('Upscaler HDR output and screenshots', "$nrBuild\Release\nr_hdrtest.exe", @()),
                             @('Upscaler status without capture', "$nrBuild\Release\nr_statustest.exe", @())) }
 }
 # the XeSS Upscaler is built only when Intel's SDK is in external\xess (tools\fetch_xess_sdk.ps1)

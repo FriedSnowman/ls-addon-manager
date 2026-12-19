@@ -23,7 +23,7 @@ function(neural_shader name source)
     set(output "${CMAKE_CURRENT_BINARY_DIR}/generated/${name}.h")
     add_custom_command(OUTPUT "${output}"
         COMMAND "${FXC}" /nologo /T cs_5_0 /E CSMain /O3 /Ges /Fh "${output}" /Vn "g_${name}" "${CMAKE_CURRENT_SOURCE_DIR}/${source}"
-        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${source}" VERBATIM)
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${source}" ${ARGN} VERBATIM)
     set(shader_headers ${shader_headers} "${output}" PARENT_SCOPE)
 endfunction()
 neural_shader(flow_pack shaders/flow_pack.hlsl)
@@ -31,7 +31,8 @@ neural_shader(flow_convert shaders/flow_convert.hlsl)
 neural_shader(optiscaler third_party/optiscaler/dlssnr.hlsl)
 neural_shader(initialize_guides shaders/initialize_guides.hlsl)
 neural_shader(bridge shaders/bridge.hlsl)
-neural_shader(picture_shader shaders/picture.hlsl)
+neural_shader(scrgb_copy shaders/scrgb_copy.hlsl shaders/signed_colour.hlsli)
+neural_shader(picture_shader shaders/picture.hlsl shaders/signed_colour.hlsli)
 neural_shader(scene_change shaders/scene_change.hlsl)
 
 add_library(neural_backend STATIC src/gpu.cpp src/optical_flow.cpp src/composition.cpp src/model.cpp ${shader_headers})

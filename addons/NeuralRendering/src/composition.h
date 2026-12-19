@@ -12,6 +12,10 @@ struct CompositionSettings {
     uint32_t reversible = 0;     // upstream: knee, Neutwo composed/replace, hybrid composed/replace
     uint32_t reconstruction = 1; // upstream matched residual, same frame only
     bool apply = true;
+
+    // The encoder in the pinned shader shares a curve between each pair of
+    // composed and replace modes. The difference is confined to resolve.
+    uint32_t ProxyCurve() const { return (reversible + 1) / 2; }
 };
 // The exact pinned OptiScaler cbuffer layout, including fields deliberately disabled
 // for captured images: no game exposure or UI layer is invented.

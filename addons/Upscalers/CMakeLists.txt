@@ -112,6 +112,10 @@ add_executable(nr_nistest tools/nis_test.cpp src/addon/nis_pass.cpp)
 target_include_directories(nr_nistest PRIVATE src ../../manager/sdk/include)
 target_link_libraries(nr_nistest PRIVATE d3d11 d3dcompiler)
 
+add_executable(nr_hdrtest tools/hdr_test.cpp src/addon/hdr.cpp src/addon/screenshot_pixels.cpp)
+target_include_directories(nr_hdrtest PRIVATE src)
+target_link_libraries(nr_hdrtest PRIVATE d3d11 d3dcompiler dxgi user32)
+
 add_executable(nr_statustest tools/status_test.cpp)
 target_include_directories(nr_statustest PRIVATE src ../../manager/sdk/include)
 

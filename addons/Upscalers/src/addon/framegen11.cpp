@@ -33,6 +33,7 @@ struct State {
     ID3D11Texture2D* before = nullptr; ID3D11Texture2D* now = nullptr;               // the real frame before, and this one
     ID3D11ShaderResourceView* beforeSrv = nullptr; ID3D11ShaderResourceView* nowSrv = nullptr;
     UINT w = 0, h = 0; DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN; bool haveBefore = false;
+    FrameEncoding encoding = FrameEncoding::Sdr;
     LARGE_INTEGER lastReal{}; double intervalMs = 0;                                   // between real frames, smoothed
     // how long after a real frame arrives the frame between goes out: the time making it takes (its recent peak, slowly let down), so the
     // frame between and the real one half a frame after it go out evenly spaced whatever each frame's making took
@@ -84,8 +85,10 @@ bool EnsureDevice(ID3D11Device* dev, const LogFn& log) {
     return SUCCEEDED(hr);
 }
 
-bool EnsureTextures(const D3D11_TEXTURE2D_DESC& back, const LogFn& log) {
-    if (g.before && g.w == back.Width && g.h == back.Height && g.format == back.Format) return true;
+bool EnsureTextures(const D3D11_TEXTURE2D_DESC& back, FrameEncoding encoding, const LogFn& log) {
+    // The same 10-bit buffer can switch between SDR and PQ. Neither the
+    // fallback blend nor FSR may keep frames from the previous encoding.
+    if (g.before && g.w == back.Width && g.h == back.Height && g.format == back.Format && g.encoding == encoding) return true;
     ReleaseTextures();
     D3D11_TEXTURE2D_DESC d{}; d.Width = back.Width; d.Height = back.Height; d.MipLevels = 1; d.ArraySize = 1; d.Format = back.Format;
     d.SampleDesc.Count = 1; d.Usage = D3D11_USAGE_DEFAULT; d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
@@ -94,7 +97,7 @@ bool EnsureTextures(const D3D11_TEXTURE2D_DESC& back, const LogFn& log) {
         if (log) { char m[128]; snprintf(m, sizeof m, "frame generation: frames of format %d cannot be kept", static_cast<int>(back.Format)); log(m); }
         ReleaseTextures(); return false;
     }
-    g.w = back.Width; g.h = back.Height; g.format = back.Format;
+    g.w = back.Width; g.h = back.Height; g.format = back.Format; g.encoding = encoding;
     if (log) { char m[128]; snprintf(m, sizeof m, "frame generation: %ux%u frames, format %d", back.Width, back.Height, static_cast<int>(back.Format)); log(m); }
     return true;
 }
@@ -107,12 +110,11 @@ bool EnsureEngine(const D3D11_TEXTURE2D_DESC& back, const LogFn& log) {
     dxgi->GetAdapter(&adapter); dxgi->Release();
     if (!adapter) return false;
     adapter->GetDesc(&ad); adapter->Release();
-    const bool hdr = back.Format == DXGI_FORMAT_R16G16B16A16_FLOAT;
-    if (g.engine.Matches(ad.AdapterLuid, back.Width, back.Height, back.Format, hdr) && g.in12 && g.out12 && g.copied12 && g.made12) return true;
+    if (g.engine.Matches(ad.AdapterLuid, back.Width, back.Height, back.Format, g.encoding) && g.in12 && g.out12 && g.copied12 && g.made12) return true;
     ReleaseShared();
     auto fail = [&](const char* why) { if (log) { std::string m = std::string("frame generation: ") + why + "; the blend stands in"; log(m.c_str()); } ReleaseShared(); g.engineFailed = true; return false; };
     if (g.runtime.empty() || !g.ctx4) return fail("no FSR runtime, or no Direct3D 11.4");
-    if (!g.engine.Init(ad.AdapterLuid, g.runtime, back.Width, back.Height, back.Format, hdr, log)) return fail(g.engine.LastError());
+    if (!g.engine.Init(ad.AdapterLuid, g.runtime, back.Width, back.Height, back.Format, g.encoding, log)) return fail(g.engine.LastError());
     // two shared fences: "copied" (the frame is in, for the engine's queue) and "made" (the frame between is out, for Lossless Scaling's)
     ID3D11Device5* dev5 = nullptr; g.dev->QueryInterface(IID_PPV_ARGS(&dev5));
     if (!dev5 || FAILED(dev5->CreateFence(0, D3D11_FENCE_FLAG_SHARED, IID_PPV_ARGS(&g.copied11))) || FAILED(dev5->CreateFence(0, D3D11_FENCE_FLAG_SHARED, IID_PPV_ARGS(&g.made11)))) {
@@ -160,7 +162,7 @@ void WaitUntil(const LARGE_INTEGER& due) {
 
 } // namespace
 
-bool BeforeRealPresent(IDXGISwapChain* sc, UINT sync, UINT flags, uint32_t encoding, float whiteNits, const LogFn& log, const ShownFn& shown) {
+bool BeforeRealPresent(IDXGISwapChain* sc, UINT sync, UINT flags, FrameEncoding encoding, float whiteNits, const LogFn& log, const ShownFn& shown) {
     std::lock_guard<std::mutex> lock(g_mutex);
     LARGE_INTEGER arrived; QueryPerformanceCounter(&arrived);
     if (g.returned.QuadPart) {   // how soon Lossless Scaling came back after it was let go (small: it had a frame waiting, held up by us)
@@ -172,7 +174,7 @@ bool BeforeRealPresent(IDXGISwapChain* sc, UINT sync, UINT flags, uint32_t encod
     if (FAILED(sc->GetBuffer(0, IID_PPV_ARGS(&back))) || !back) return false;
     D3D11_TEXTURE2D_DESC bd{}; back->GetDesc(&bd);
     ID3D11Device* dev = nullptr; back->GetDevice(&dev);
-    const bool usable = bd.SampleDesc.Count == 1 && (bd.BindFlags & D3D11_BIND_UNORDERED_ACCESS) && dev && EnsureDevice(dev, log) && EnsureTextures(bd, log);
+    const bool usable = bd.SampleDesc.Count == 1 && (bd.BindFlags & D3D11_BIND_UNORDERED_ACCESS) && dev && EnsureDevice(dev, log) && EnsureTextures(bd, encoding, log);
     SafeRelease(dev);
     if (!usable) { back->Release(); return false; }
 
@@ -197,7 +199,7 @@ bool BeforeRealPresent(IDXGISwapChain* sc, UINT sync, UINT flags, uint32_t encod
         g.ctx4->Signal(g.copied11, ++g.copiedValue);
         g.ctx->Flush();   // the copy and the signal on the GPU's way before the engine waits for them
         // queued, not waited for: Lossless Scaling's queue waits on the GPU for "made" before the frame between is copied in
-        byFsr = g.engine.Generate(g.in12, g.copied12, g.copiedValue, g.out12, g.made12, ++g.madeValue, static_cast<float>(g.intervalMs), g.resetNext, encoding, whiteNits, g.guard);
+        byFsr = g.engine.Generate(g.in12, g.copied12, g.copiedValue, g.out12, g.made12, ++g.madeValue, static_cast<float>(g.intervalMs), g.resetNext, whiteNits, g.guard);
         g.resetNext = false;
         if (byFsr) {
             g.ctx4->Wait(g.made11, g.madeValue);

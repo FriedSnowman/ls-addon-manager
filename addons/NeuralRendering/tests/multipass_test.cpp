@@ -2,6 +2,7 @@
 #include "exception_diagnostics.h"
 #include "model_runtime_fixture.h"
 #include "pipeline.h"
+#include <DirectXPackedVector.h>
 #include <d3d12sdklayers.h>
 #include <cstdio>
 #include <cstring>
@@ -111,6 +112,85 @@ int wmain() {
             retire();
             printf("PASS %u-pass identity, independent histories, guides/reset, anchor and retirement\n", count);
         }
+        // Changing the final reconstruction does not change the model's input. A new
+        // scRGB white or encoding curve must restart both histories on exactly one frame.
+        for (Encoding encoding : {Encoding::Sdr709, Encoding::ScRgb}) {
+            Require(configure(0, 0) == 1, "Fixture remained live");
+            settings.passes = 2;
+            pipeline = std::make_unique<Pipeline>();
+            pipeline->Initialize(device.Get(), w, h, encoding, settings);
+            EamRealFrame sample = frame;
+            sample.sequence = 0;
+            const bool hdr = encoding == Encoding::ScRgb;
+            ComPtr<ID3D11Texture2D> capture, result, hdrReadback;
+            const uint16_t wide[] = {0xb000, 0x3c00, 0x3400, 0x3800}; // -0.125, 1, 0.25, 0.5
+            if (hdr) {
+                auto d = desc;
+                d.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+                d.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
+                d.Usage = D3D11_USAGE_DEFAULT;
+                d.CPUAccessFlags = 0;
+                std::vector<uint16_t> image(w * h * 4);
+                for (size_t i = 0; i < image.size(); ++i)
+                    image[i] = wide[i % 4];
+                D3D11_SUBRESOURCE_DATA init{image.data(), w * 8, 0};
+                Check(device->CreateTexture2D(&d, &init, &capture), "Create scRGB capture");
+                Check(device->CreateTexture2D(&d, nullptr, &result), "Create scRGB handoff");
+                d.Usage = D3D11_USAGE_STAGING;
+                d.BindFlags = 0;
+                d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+                Check(device->CreateTexture2D(&d, nullptr, &hdrReadback), "Create scRGB readback");
+                sample.encoding = EamFrameEncoding::ScRgb;
+                sample.original = capture.Get();
+                sample.output = result.Get();
+            }
+            auto step = [&](unsigned proxy, float white, bool reset) {
+                auto c = settings.composition;
+                c.reversible = proxy;
+                c.whiteNits = white;
+                const unsigned offset = evaluates();
+                ++sample.sequence;
+                pipeline->Process(sample, c);
+                Require(evaluates() == offset + 2 && live() == 2 && !shutdowns(), "Model chain changed");
+                for (unsigned i = 0; i < 2; ++i)
+                    Require(trace()[offset + i].reset == unsigned(reset), "Unexpected proxy history reset");
+            };
+            step(0, 203, true);
+            step(0, 300, hdr);
+            step(0, 300, false);
+            step(1, 300, hdr);
+            step(2, 300, false);
+            step(4, 300, hdr);
+            step(3, 300, false);
+            if (hdr) {
+                for (bool neutral : {false, true}) {
+                    auto c = settings.composition;
+                    if (neutral) c.detail = c.colour = 0;
+                    for (bool grade : {false, true}) {
+                        PictureSettings picture;
+                        picture.enabled = grade;
+                        picture.exposure = 1;
+                        picture.sharpen = 1;
+                        ++sample.sequence;
+                        pipeline->Process(sample, c, picture);
+                        context->CopyResource(hdrReadback.Get(), result.Get());
+                        D3D11_MAPPED_SUBRESOURCE m{};
+                        Check(context->Map(hdrReadback.Get(), 0, D3D11_MAP_READ, 0, &m), "Read signed handoff");
+                        const auto *p = static_cast<const uint16_t *>(m.pData);
+                        const float red = DirectX::PackedVector::XMConvertHalfToFloat(p[0]);
+                        const bool exact = memcmp(p, wide, sizeof(wide)) == 0;
+                        const bool alpha = p[3] == wide[3];
+                        context->Unmap(hdrReadback.Get(), 0);
+                        Require(alpha && std::abs(red - (grade ? -.25f : -.125f)) < .002f,
+                                "Signed scRGB or alpha lost during handoff");
+                        if (neutral && !grade) Require(exact, "Neutral scRGB handoff must be exact");
+                    }
+                }
+                puts("PASS signed FP16 handoff with composition, exact neutral and live Picture");
+            }
+            retire();
+        }
+        puts("PASS live reference white and proxy changes reset only affected histories");
         for (bool creation : {true, false}) {
             for (unsigned failed : {2u, 3u, PipelineSettings::MaxPasses}) {
                 Require(configure(creation ? failed : 0, creation ? 0 : failed) == 1, "Fixture remained live");

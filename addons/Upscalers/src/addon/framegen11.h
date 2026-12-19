@@ -3,6 +3,7 @@
 // chain. The frame between is made by AMD's FSR 3.1 frame generation fed this project's motion estimate (FgEngine, on a Direct3D 12 device
 // of its own); when it cannot make one, the two real frames mixed half and half stand in.
 #pragma once
+#include "engine/frame_encoding.h"
 #include <d3d11.h>
 #include <dxgi1_2.h>
 #include <functional>
@@ -16,9 +17,9 @@ using ShownFn = std::function<void(ID3D11DeviceContext*, ID3D11Texture2D*, bool 
 // On Lossless Scaling's presenting thread, before it presents a real frame into sc (its output swap chain): presents the frame between
 // (through PresentHook::PresentOriginal) and waits until the real frame is due. False when it did nothing (the first frame, a size change,
 // a format it cannot take); the real frame goes out as usual either way.
-// encoding, whiteNits: what its frames hold (0 SDR, 1 scRGB, 2 HDR10; hdr.h) and the SDR white, for measuring their motion. shown (may be
+// encoding, whiteNits: the output encoding and the SDR white for motion measurement. shown (may be
 // empty): told of each frame as it goes out, the frame between and then the real one.
-bool BeforeRealPresent(IDXGISwapChain* sc, UINT sync, UINT flags, uint32_t encoding, float whiteNits, const LogFn& log, const ShownFn& shown = {});
+bool BeforeRealPresent(IDXGISwapChain* sc, UINT sync, UINT flags, FrameEncoding encoding, float whiteNits, const LogFn& log, const ShownFn& shown = {});
 void SetGuard(bool on);   // the guard against pasted background (FgEngine::Generate); on by default
 void SetRuntime(const std::wstring& amdFidelityFxDll);   // AMD's runtime FgEngine loads (the FSR Upscaler's shipped FSR 3.1)
 void Reset();      // forgets the frame before (switched off, a new swap chain)

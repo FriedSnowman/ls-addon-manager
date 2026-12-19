@@ -1,4 +1,5 @@
 #include "addon/scaler11.h"
+#include "addon/place_shader.h"
 #include "addon/texture_format.h"
 #include "addon/product.h"
 #include "engine/sr_engine.h"
@@ -84,20 +85,6 @@ void CSGrab(uint3 id : SV_DispatchThreadID) {
 }
 )HLSL";
 
-// The place pass (HDR frames only): the upscaler's picture, made as light (1 = the SDR white) in DLSS's or FSR's HDR mode, into the frame's own encoding, written into
-// NIS's output (at the output viewport's corner). SDR frames are copied as they are, without it.
-const char* const kPlaceHlsl = R"HLSL(
-Texture2D<float4>   tPicture : register(t0);
-RWTexture2D<float4> uOut     : register(u0);
-cbuffer C : register(b0) { uint2 origin; uint2 size; uint encoding; float white; float2 unused; };
-[numthreads(8, 8, 1)]
-void CSPlace(uint3 id : SV_DispatchThreadID) {
-    if (id.x >= size.x || id.y >= size.y) return;
-    const float4 p = tPicture.Load(int3(id.xy, 0));
-    uOut[id.xy + origin] = float4(FromLight(p.rgb, encoding, white), p.a);
-}
-)HLSL";
-
 } // namespace
 
 // ---- the link to the engine
@@ -169,14 +156,13 @@ bool ScalerLink::MakeGrabShader() {
 
 bool ScalerLink::MakePlaceShader() {
     ID3DBlob* code = nullptr, * error = nullptr;
-    const std::string source = std::string(NR_HDR_HLSL) + kPlaceHlsl;
-    if (FAILED(D3DCompile(source.c_str(), source.size(), "scaler_place", nullptr, nullptr, "CSPlace", "cs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &error))) {
+    if (FAILED(D3DCompile(kPlaceShader, sizeof(kPlaceShader) - 1, "scaler_place", nullptr, nullptr, "CSPlace", "cs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &error))) {
         Log("%s upscaler: the place shader: %s", kUpscalerName, error ? static_cast<const char*>(error->GetBufferPointer()) : "?"); SafeRelease(error); return false;
     }
     const HRESULT hr = m_dev->CreateComputeShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &m_place);
     code->Release();
     if (FAILED(hr)) { Log("%s upscaler: the place shader could not be made: 0x%08x", kUpscalerName, (unsigned)hr); return false; }
-    D3D11_BUFFER_DESC cb{}; cb.ByteWidth = 32; cb.Usage = D3D11_USAGE_DYNAMIC; cb.BindFlags = D3D11_BIND_CONSTANT_BUFFER; cb.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    D3D11_BUFFER_DESC cb{}; cb.ByteWidth = sizeof(PlaceConstants); cb.Usage = D3D11_USAGE_DYNAMIC; cb.BindFlags = D3D11_BIND_CONSTANT_BUFFER; cb.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
     if (FAILED(m_dev->CreateBuffer(&cb, nullptr, &m_placeConstants))) { Log("%s upscaler: the place pass's constants could not be made", kUpscalerName); return false; }
     return true;
 }
@@ -201,9 +187,9 @@ void ScalerLink::Shutdown() {
     }
     for (auto*& v : m_inUav) SafeRelease(v);
     SafeRelease(m_grab); SafeRelease(m_grabOrigin);
-    SafeRelease(m_place); SafeRelease(m_placeConstants); SafeRelease(m_placeUav); m_placeTarget = nullptr;
+    SafeRelease(m_place); SafeRelease(m_placeConstants);
     for (int i = 0; i < kOut; ++i) { SafeRelease(m_outSrv[i]); m_outSrvFor[i] = nullptr; }
-    m_loggedEncoding = ~0u;
+    m_colors = {};
     ResetNisPass();   // read again on the next device
     for (auto& t : m_in) t.Release();
     for (auto& t : m_out) t.Release();
@@ -213,6 +199,19 @@ void ScalerLink::Shutdown() {
     SafeRelease(m_probe[0]); SafeRelease(m_probe[1]);
     m_copied.Release(); m_done.Release();
     SafeRelease(m_ctx4); SafeRelease(m_dev); m_ctx = nullptr;
+}
+
+void ScalerLink::SetColors(FrameColors colors) {
+    // Late handoff may still have a finished picture from the previous
+    // encoding. Never reinterpret that picture using the new constants.
+    const bool inputChanged = colors.input != m_colors.input ||
+                              (colors.UsesLight() && colors.whiteNits != m_colors.whiteNits);
+    if (inputChanged || colors.output != m_colors.output) {
+        for (auto& held : m_holds) held = 0;
+        m_lastShown = m_atPresent = 0;
+        if (inputChanged) m_pendingReset = true;
+    }
+    m_colors = colors;
 }
 
 void ScalerLink::ReportDeviceChange() {
@@ -261,7 +260,7 @@ bool ScalerLink::Upscale(const NisPass& pass, ID3D11Resource* flow, uint32_t flo
     // 10-bit and half-float frames (HDR, or 10-bit SDR) go through a half-float frame texture, so their SDR view keeps its precision
     const DXGI_FORMAT outFmt = scaler::ViewFormat(pass.outFmt), inView = scaler::ViewFormat(pass.inFmt);
     // HDR: the picture is light (above 1 where the frame is brighter than the SDR white), so half-float whatever NIS's output is; the place pass writes it in
-    const DXGI_FORMAT pictureFmt = m_encoding ? DXGI_FORMAT_R16G16B16A16_FLOAT : outFmt;
+    const DXGI_FORMAT pictureFmt = m_colors.NeedsConversion() ? DXGI_FORMAT_R16G16B16A16_FLOAT : outFmt;
     const bool in8 = inView == DXGI_FORMAT_R8G8B8A8_UNORM || inView == DXGI_FORMAT_B8G8R8A8_UNORM;
     const DXGI_FORMAT inFmt = in8 ? DXGI_FORMAT_R8G8B8A8_UNORM : DXGI_FORMAT_R16G16B16A16_FLOAT;
     m_refusedFormat = (!in8 && inView != DXGI_FORMAT_R10G10B10A2_UNORM && inView != DXGI_FORMAT_R16G16B16A16_FLOAT) ||
@@ -310,7 +309,8 @@ bool ScalerLink::Upscale(const NisPass& pass, ID3D11Resource* flow, uint32_t flo
         if (SUCCEEDED(m_ctx->Map(m_grabOrigin, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
             struct { uint32_t x, y, tone; float brightness, contrast, gamma, shadows, highlights, saturation, vibrance; uint32_t encoding; float white; } constants = {
                 pass.inX, pass.inY, m_picture.Neutral() ? 0u : 1u, m_picture.brightness, m_picture.contrast, m_picture.gamma,
-                m_picture.shadows, m_picture.highlights, m_picture.saturation, m_picture.vibrance, m_encoding, m_white };
+                m_picture.shadows, m_picture.highlights, m_picture.saturation, m_picture.vibrance,
+                static_cast<uint32_t>(m_colors.input), m_colors.whiteNits };
             static_assert(sizeof constants == 48, "the grab's cbuffer");
             memcpy(mapped.pData, &constants, sizeof constants); m_ctx->Unmap(m_grabOrigin, 0);
         }
@@ -332,7 +332,7 @@ bool ScalerLink::Upscale(const NisPass& pass, ID3D11Resource* flow, uint32_t flo
         // to the engine's own thread: this one never waits on NVIDIA's or AMD's code (SrEngine::Submit)
         const SrEngine::Job job{ m_in[in].d3d12, pass.inW, pass.inH, inFmt, m_out[out].d3d12, pass.outW, pass.outH, pictureFmt,
                                  flowTex ? m_flow[in].d3d12 : nullptr, m_flow[in].w, m_flow[in].h, flowUnit, motionFraction, estimate, preset, sharpen,
-                                 m_pendingReset, m_encoding != 0, m_copied.d3d12, n, m_done.d3d12, n };
+                                 m_pendingReset, m_colors.UsesLight(), m_copied.d3d12, n, m_done.d3d12, n };
         m_step = "handing the frame to the engine";
         m_engine->Submit(job);
         m_holds[out] = n;   // a picture only counts once the engine says it ran (RanOk)
@@ -342,7 +342,7 @@ bool ScalerLink::Upscale(const NisPass& pass, ID3D11Resource* flow, uint32_t flo
             m_step = "waiting for the engine to take the frame (GPU-wait hand-over)";
             if (!m_engine->WaitSubmitted(n, 50) || !m_engine->RanOk(n)) return false;
             m_ctx4->Wait(m_done.d3d11, n);   // a GPU wait: Lossless Scaling's queue holds until the picture is written
-            return PlacePicture(pass, m_out[out].d3d11);
+            return PlacePicture(pass, m_out[out].d3d11, saved.uavs[0]);
         }
     } else {
         ++m_count.skipped;
@@ -377,7 +377,7 @@ bool ScalerLink::Upscale(const NisPass& pass, ID3D11Resource* flow, uint32_t flo
     if (!show || m_holds[show % kOut] != show || !m_engine->RanOk(show)) return false;   // nothing finished yet (or it could not run): NIS this once
     if (show == m_lastShown) { ++m_count.repeats; if (close) ++m_count.closeRepeats; }
     m_lastShown = show;
-    return PlacePicture(pass, m_out[show % kOut].d3d11);
+    return PlacePicture(pass, m_out[show % kOut].d3d11, saved.uavs[0]);
 }
 
 // The picture into the pass's output: the whole of it, or its output viewport (the rest, Lossless Scaling's borders, is left as it is).
@@ -390,14 +390,9 @@ std::string ScalerLink::Describe() const {
     return text;
 }
 
-bool ScalerLink::PlacePicture(const NisPass& pass, ID3D11Texture2D* picture) {
-    m_step = m_encoding ? "the HDR place pass" : "copying the picture";
-    if (m_encoding != m_loggedEncoding) {
-        m_loggedEncoding = m_encoding;
-        if (m_encoding) Log("%s upscaler: HDR frames (%s, SDR white %.0f nits): upscaled as light in the upscaler's HDR mode, the picture put back in their own encoding",
-                            kUpscalerName, m_encoding == 1 ? "scRGB" : "HDR10", m_white);
-    }
-    if (m_encoding) return PlaceHdr(pass, picture);
+bool ScalerLink::PlacePicture(const NisPass& pass, ID3D11Texture2D* picture, ID3D11UnorderedAccessView* target) {
+    m_step = m_colors.NeedsConversion() ? "the HDR place pass" : "copying the picture";
+    if (m_colors.NeedsConversion()) return PlaceHdr(pass, picture, target);
     if (!pass.Partial()) { m_ctx->CopyResource(pass.out, picture); return true; }
     m_ctx->CopySubresourceRegion(pass.out, 0, pass.outX, pass.outY, 0, picture, 0, nullptr);
     if (!m_loggedPartial) {
@@ -408,33 +403,26 @@ bool ScalerLink::PlacePicture(const NisPass& pass, ID3D11Texture2D* picture) {
     return true;
 }
 
-// An HDR frame's picture into NIS's output through the place pass (FromSdr), on the pass's context. The caller's SavedBindings puts the
-// pass's own views and shader back; its constant buffer is put back here.
-bool ScalerLink::PlaceHdr(const NisPass& pass, ID3D11Texture2D* picture) {
+// Borrow the NIS UAV from SavedBindings. Holding it between dispatches would
+// keep a swap-chain buffer alive across ResizeBuffers.
+bool ScalerLink::PlaceHdr(const NisPass& pass, ID3D11Texture2D* picture, ID3D11UnorderedAccessView* target) {
     int slot = -1;
     for (int i = 0; i < kOut; ++i) if (m_out[i].d3d11 == picture) slot = i;
-    if (slot < 0 || !m_place || !m_placeConstants) return false;
+    if (slot < 0 || !m_place || !m_placeConstants || !target) return false;
     if (m_outSrvFor[slot] != picture) {
         SafeRelease(m_outSrv[slot]); m_outSrvFor[slot] = nullptr;
         if (FAILED(m_dev->CreateShaderResourceView(picture, nullptr, &m_outSrv[slot]))) { Log("%s upscaler: the picture's view could not be made", kUpscalerName); return false; }
         m_outSrvFor[slot] = picture;
     }
-    if (m_placeTarget != pass.out) {
-        SafeRelease(m_placeUav); m_placeTarget = nullptr;
-        D3D11_UNORDERED_ACCESS_VIEW_DESC u{}; u.Format = scaler::ViewFormat(pass.outFmt); u.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
-        if (FAILED(m_dev->CreateUnorderedAccessView(pass.out, &u, &m_placeUav))) { Log("%s upscaler: NIS's output could not be written in HDR (no UAV of format %d)", kUpscalerName, (int)u.Format); return false; }
-        m_placeTarget = pass.out;
-    }
     const uint32_t w = pass.outW, h = pass.outH;
     D3D11_MAPPED_SUBRESOURCE mapped{};
     if (FAILED(m_ctx->Map(m_placeConstants, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) return false;
-    struct { uint32_t x, y, w, h, encoding; float white; float unused[2]; } constants = { pass.Partial() ? pass.outX : 0u, pass.Partial() ? pass.outY : 0u, w, h, m_encoding, m_white, { 0, 0 } };
-    static_assert(sizeof constants == 32, "the place pass's cbuffer");
+    const PlaceConstants constants{pass.outX, pass.outY, w, h, m_colors};
     memcpy(mapped.pData, &constants, sizeof constants); m_ctx->Unmap(m_placeConstants, 0);
     ID3D11Buffer* before = nullptr; m_ctx->CSGetConstantBuffers(0, 1, &before);
     m_ctx->CSSetShader(m_place, nullptr, 0);
     m_ctx->CSSetShaderResources(0, 1, &m_outSrv[slot]);
-    m_ctx->CSSetUnorderedAccessViews(0, 1, &m_placeUav, nullptr);
+    m_ctx->CSSetUnorderedAccessViews(0, 1, &target, nullptr);
     m_ctx->CSSetConstantBuffers(0, 1, &m_placeConstants);
     m_ctx->Dispatch((w + 7) / 8, (h + 7) / 8, 1);
     ID3D11ShaderResourceView* noSrv = nullptr; ID3D11UnorderedAccessView* noUav = nullptr;
@@ -445,13 +433,14 @@ bool ScalerLink::PlaceHdr(const NisPass& pass, ID3D11Texture2D* picture) {
 }
 
 void ScalerLink::PresentCopy(IDXGISwapChain* sc) {
-    if (!m_atPresent || !m_dev || m_handoff != Handoff::AtPresent || m_encoding) return;   // (HDR pictures need the place pass: not at Present)
+    if (!m_atPresent || !m_dev || m_handoff != Handoff::AtPresent || m_colors.NeedsConversion()) return;
     ID3D11Texture2D* back = nullptr;
     if (FAILED(sc->GetBuffer(0, IID_PPV_ARGS(&back)))) return;
     ID3D11Device* dev = nullptr; back->GetDevice(&dev);
     D3D11_TEXTURE2D_DESC d{}; back->GetDesc(&d);
     const Shared& picture = m_out[m_atPresent % kOut];   // (a picture for part of the screen does not match the back buffer's size: not copied)
-    if (dev == m_dev && d.Width == picture.w && d.Height == picture.h && m_holds[m_atPresent % kOut] == m_atPresent) {
+    if (dev == m_dev && d.Width == picture.w && d.Height == picture.h && scaler::ViewFormat(d.Format) == picture.fmt &&
+        m_holds[m_atPresent % kOut] == m_atPresent) {
         m_ctx->CopyResource(back, picture.d3d11);
         if (++m_copiedAtPresent == 1) Log("%s upscaler: first picture copied into the back buffer at Present", kUpscalerName);
         m_atPresent = 0;

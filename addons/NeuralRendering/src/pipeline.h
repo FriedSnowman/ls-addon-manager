@@ -65,7 +65,7 @@ class Pipeline {
     ComPtr<ID3D11Device5> device11_;
     ComPtr<ID3D11Fence> capture11_, consumed11_, complete11_;
     ComPtr<ID3D12Fence> capture12_, consumed12_;
-    ComPtr<ID3D11ComputeShader> bridge_;
+    ComPtr<ID3D11ComputeShader> bridge_, scRgbCopy_;
     ComPtr<ID3D12QueryHeap> queries_;
     uint64_t frequency_ = 0, transferValue_ = 0, lastConsumed_ = 0;
     std::array<Slot, 3> slots_;
@@ -76,7 +76,7 @@ class Pipeline {
     OpticalFlow flow_;
     Model model_;
     std::vector<std::unique_ptr<Model>> extraModels_;
-    PipelineSettings settings_;
+    CompositionSettings lastComposition_;
     PipelineMetrics metrics_;
     Encoding encoding_ = Encoding::Sdr709;
     int previous_ = -1;
@@ -85,7 +85,8 @@ class Pipeline {
     uint64_t lastSequence_ = 0, lastFrameTick_ = 0;
     Shared Share(unsigned, unsigned);
     void SharedFence(ComPtr<ID3D11Fence> &, ComPtr<ID3D12Fence> &);
-    void Copy(ID3D11DeviceContext *, ID3D11ShaderResourceView *, ID3D11UnorderedAccessView *);
+    void Copy(ID3D11DeviceContext *, ID3D11ShaderResourceView *, ID3D11UnorderedAccessView *,
+              ID3D11ShaderResourceView *signedCapture = nullptr);
     void ReadTimings(Slot &);
 };
 } // namespace neural

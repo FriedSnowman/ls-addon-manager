@@ -22,7 +22,11 @@ unsigned char Byte(float v) { return static_cast<unsigned char>(v <= 0.0f ? 0 : 
 
 // engine/hdr_hlsl.h's ToSdr, on the CPU: light relative to the SDR white, the identity up to 0.75 and brighter rolled off into the rest
 // of 0..1, then sRGB encoding
-float Compress(float x) { const float k = 0.75f; return x <= k ? x : k + (1.0f - k) * (1.0f - std::exp(-(x - k) / (1.0f - k))); }
+float Compress(float x) {
+    constexpr float knee = .75f, shoulder = .03f;
+    static const float scale = (1.f - knee) / std::log1p(125.f / shoulder);
+    return x <= knee ? x : knee + scale * std::log1p((x - knee) / shoulder);
+}
 float SrgbEncode(float l) { l = l < 0.0f ? 0.0f : l > 1.0f ? 1.0f : l; return l <= 0.0031308f ? l * 12.92f : 1.055f * std::pow(l, 1.0f / 2.4f) - 0.055f; }
 float PqToNits(float e) {
     const float m1 = 0.1593017578125f, m2 = 78.84375f, c1 = 0.8359375f, c2 = 18.8515625f, c3 = 18.6875f;

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Stateless adjustments to the finished NR image, at capture resolution before LS.
+#include "signed_colour.hlsli"
 Texture2D<float4> Source : register(t0);
 RWTexture2D<float4> Destination : register(u0);
 cbuffer Picture : register(b0) {
@@ -21,8 +22,13 @@ float3 Encode(float3 v) {
                   v.g <= .0031308 ? 12.92 * v.g : 1.055 * pow(v.g, 1.0 / 2.4) - .055,
                   v.b <= .0031308 ? 12.92 * v.b : 1.055 * pow(v.b, 1.0 / 2.4) - .055);
 }
+float4 ReadPixel(int2 p) {
+    float4 v = Source.Load(int3(p, 0));
+    [branch] if (Hdr == 2) v.rgb = SignedColour(p, v.rgb);
+    return v;
+}
 float NeighbourLuma(int2 p, int2 size) {
-    return dot(Decode(Source.Load(int3(clamp(p, int2(0,0), size - 1), 0)).rgb), Luma);
+    return dot(Decode(ReadPixel(clamp(p, int2(0,0), size - 1)).rgb), Luma);
 }
 float3 Tone(float3 rgb) {
     if (Contrast == 0 && Midtones == 0 && Shadows == 0 && Highlights == 0) return rgb;
@@ -57,7 +63,7 @@ float3 Tone(float3 rgb) {
 void CSMain(uint3 id : SV_DispatchThreadID) {
     uint w, h; Destination.GetDimensions(w, h);
     if (id.x >= w || id.y >= h) return;
-    float4 source = Source.Load(int3(id.xy, 0));
+    float4 source = ReadPixel(id.xy);
     float3 rgb = Decode(source.rgb);
     [branch] if (Sharpen > 0) {
         float c = dot(rgb, Luma);
