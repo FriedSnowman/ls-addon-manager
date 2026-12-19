@@ -1,5 +1,5 @@
 #pragma once
-#include "eam/real_frame.h"
+#include "eam/real_frame_status.h"
 #include <d3d11.h>
 #include <string>
 namespace eam { class HostImpl; }
@@ -13,7 +13,8 @@ EamFrameSupport Support();
 // Observations from existing hooks only: no capture probes or additional hooks.
 struct Diagnostics {
     std::string runtimeVersion = "unknown", adapter, driver, hookError, captureError;
-    bool runtimeChecked = false, runtimeVerified = false, configured = false, hdr = false;
+    EamLsRuntime runtime = EamLsRuntime::Unknown;
+    bool runtimeChecked = false, configured = false, hdr = false;
     int fg = 0, capture = 0, scaler = 0;
     uint64_t dispatches = 0, captures = 0, lastDispatch = 0, lastCapture = 0, settingsAt = 0;
     unsigned width = 0, height = 0, format = 0;

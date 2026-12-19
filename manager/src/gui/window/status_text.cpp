@@ -16,10 +16,12 @@ std::string WithLiveStatus(std::string counts, const std::string& who, const std
 }
 std::string CaptureSummary(const RealFrameHook::Diagnostics& d) {
     std::string text=EAM_VERSION_STRING " | LS " + d.runtimeVersion;
-    text+=d.runtimeChecked?(d.runtimeVerified?" (verified)":" (unverified)"):" (not checked)";
+    text+=d.runtimeChecked?(d.runtime!=EamLsRuntime::Unknown?" (verified)":" (unverified)"):" (not checked)";
     if(!d.configured)return text+" | capture settings not yet applied";
-    const auto capture=d.capture==1?"WGC":d.capture==0?"DXGI":"other";
-    const auto fg=d.fg==0?"Off":d.fg==1?"LSFG 3":"unsupported";
+    const auto api=EamDecodeCapture(d.runtime,d.capture);
+    const auto mode=EamDecodeFg(d.runtime,d.fg);
+    const auto capture=api==EamLsCapture::Wgc?"WGC":api==EamLsCapture::Dxgi?"DXGI":"other";
+    const auto fg=mode==EamLsFg::Off?"Off":mode==EamLsFg::Lsfg4?"LSFG 4":mode==EamLsFg::Lsfg3?"LSFG 3":"unsupported";
     const auto scaler=d.scaler==0?"Off":d.scaler==3?"NIS":"other";
     char profile[160];snprintf(profile,sizeof profile," | %s (%d) | FG %s (%d) | Scaling %s (%d) | %s",capture,d.capture,fg,d.fg,scaler,d.scaler,d.hdr?"HDR":"SDR");
     return text+profile;

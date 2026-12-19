@@ -447,8 +447,10 @@ int main(int argc, char** argv) {
         widgets::StatusBarInfo info;
         info.reason=state==EamFrameSupport::Ready?"NR: Running before LSFG; every capture processed":std::string("NR: ")+EamSupportText(state);
         info.level=state==EamFrameSupport::Ready?1:2;
-        RealFrameHook::Diagnostics capture;capture.configured=true;capture.runtimeChecked=true;capture.runtimeVerified=state!=EamFrameSupport::UnsupportedRuntime;
-        capture.runtimeVersion=capture.runtimeVerified?"3.2.2.0":"9.9.9.0";capture.capture=state==EamFrameSupport::UnsupportedCapture?0:1;capture.fg=1;
+        RealFrameHook::Diagnostics capture;capture.configured=true;capture.runtimeChecked=true;
+        capture.runtime=state==EamFrameSupport::UnsupportedRuntime?EamLsRuntime::Unknown:EamLsRuntime::V330;
+        capture.runtimeVersion=capture.runtime==EamLsRuntime::Unknown?"9.9.9.0":EamSupportedLsVersion;
+        capture.capture=state==EamFrameSupport::UnsupportedCapture?1:0;capture.fg=1;
         capture.adapter="NVIDIA GeForce RTX 5080";
         SystemStats::Snapshot machine;machine.ok=true;machine.cpuName="AMD Ryzen 7 9800X3D";machine.cpuPercent=23;machine.ramUsedMB=18841;machine.ramTotalMB=32703;
         GpuStats::Snapshot gpu;gpu.ok=true;gpu.ageSeconds=0;gpu.name=capture.adapter;gpu.driver="616.92";gpu.utilGpu=86;gpu.vramUsedMB=12000;gpu.vramTotalMB=16384;

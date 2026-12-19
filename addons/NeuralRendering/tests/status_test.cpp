@@ -48,14 +48,23 @@ int main() {
     unsigned failures=0;
     auto check=[&](const char* name,bool pass){printf("%s %s\n",pass?"PASS":"FAIL",name);if(!pass)++failures;};
     auto until=[](auto predicate){const auto end=GetTickCount64()+2500;while(!predicate()&&GetTickCount64()<end)Sleep(10);return predicate();};
-    for(int fg: {0,1})for(int scaler: {0,3})check("supported profile",EamProfileSupport(true,true,fg,1,scaler)==EamFrameSupport::Ready);
-    check("DXGI rejected before a frame",EamProfileSupport(true,true,1,0,0)==EamFrameSupport::UnsupportedCapture);
-    check("other capture rejected",EamProfileSupport(true,true,1,9,0)==EamFrameSupport::UnsupportedCapture);
-    check("FG 2 rejected",EamProfileSupport(true,true,2,1,0)==EamFrameSupport::UnsupportedFrameGeneration);
-    check("FG off scaler rejected",EamProfileSupport(true,true,0,1,2)==EamFrameSupport::UnsupportedScaler);
-    check("FG on allows later scaler",EamProfileSupport(true,true,1,1,2)==EamFrameSupport::Ready);
-    check("runtime takes precedence",EamProfileSupport(false,true,1,0,0)==EamFrameSupport::UnsupportedRuntime);
-    check("settings transition explicit",EamProfileSupport(true,false,1,1,0)==EamFrameSupport::SettingsChanging);
+    const auto ls33=EamIdentifyLs("91bf76c28891de37b93ebf34c21b4f195da518a0a6f69e9f5dd642e04bb0d540");
+    const auto ls32=EamIdentifyLs("626b196d799606cd4250b7b29e04228692ab70cf56a5d1bbb56d748c8219f0eb");
+    check("pinned original DLLs select their own layouts",ls33==EamLsRuntime::V330&&ls32==EamLsRuntime::V322);
+    check("version strings and missing hashes are not trusted",EamIdentifyLs("3.3.0.0")==EamLsRuntime::Unknown&&EamIdentifyLs("")==EamLsRuntime::Unknown);
+    check("FG 1 changes meaning",EamDecodeFg(ls33,1)==EamLsFg::Lsfg4&&EamDecodeFg(ls32,1)==EamLsFg::Lsfg3);
+    for(auto ls:{ls32,ls33}) {
+        const int wgc=ls==ls33?0:1, fg3=ls==ls33?2:1;
+        for(int fg=0;fg<=fg3;++fg)for(int scaler: {0,3})
+            check("supported profile",EamProfileSupport(ls,true,fg,wgc,scaler)==EamFrameSupport::Ready);
+        check("DXGI rejected before a frame",EamProfileSupport(ls,true,1,1-wgc,0)==EamFrameSupport::UnsupportedCapture);
+        check("GDI rejected",EamProfileSupport(ls,true,1,2,0)==EamFrameSupport::UnsupportedCapture);
+        check("LSFG 2 rejected",EamProfileSupport(ls,true,fg3+1,wgc,0)==EamFrameSupport::UnsupportedFrameGeneration);
+        check("FG off scaler rejected",EamProfileSupport(ls,true,0,wgc,2)==EamFrameSupport::UnsupportedScaler);
+        check("FG on allows later scaler",EamProfileSupport(ls,true,1,wgc,2)==EamFrameSupport::Ready);
+        check("settings transition explicit",EamProfileSupport(ls,false,1,wgc,0)==EamFrameSupport::SettingsChanging);
+    }
+    check("runtime takes precedence",EamProfileSupport(EamLsRuntime::Unknown,true,1,0,0)==EamFrameSupport::UnsupportedRuntime);
     for(unsigned i=0;i<=unsigned(EamFrameSupport::CallbackFailed);++i)if(i!=unsigned(EamFrameSupport::Ready))check("support state has guidance",EamSupportText(EamFrameSupport(i))!=nullptr);
     check("missing model remedy",neural::FailureGuidance("User-provided nvngx_dlssnr.dll was not found").find("Browse")!=std::string::npos);
     check("flow uses capture size",neural::FailureGuidance("Optical flow resolution is outside driver capabilities").find("Working resolution does not")!=std::string::npos);
@@ -75,7 +84,7 @@ int main() {
     const auto first=host.reports.load();
     check("blocked status keeps refreshing",until([&]{return host.reports.load()>first;}));
     host.support=EamFrameSupport::UnsupportedRuntime;
-    check("runtime mismatch names supported version",until([&]{return host.Has("supported version 3.2.2.0",2);}));
+    check("runtime mismatch names both supported versions",until([&]{return host.Has("3.3.0.0 or 3.2.2.0",2);}));
     host.support=EamFrameSupport::Ready;
     auto pending=std::async(std::launch::async,[&]{std::lock_guard<std::mutex> lock(host.callbackMutex);return host.callback(EamRealFrame{},host.user);});
     check("first-frame failure visible while callback is blocked",until([&]{return host.Has("Invalid real capture",3);}));

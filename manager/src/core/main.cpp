@@ -31,7 +31,7 @@ extern "C" __declspec(dllexport) void __fastcall ApplySettings(
     uint8_t vrs, int frameGenType, int frameGenSize, int frameGenMode, float frameGenMultiplier, float frameGenTarget, int frameGenFlowScale,
     uint8_t clipCursor, uint8_t adjustCursorSpeed, uint8_t hideCursor, uint8_t scaleCursor, int syncMode, int maxFrameLatency, uint8_t gsyncSupport,
     uint8_t hdrSupport, int captureApi, int queueTarget, uint8_t drawFps, int gpuId, int displayId, int cropLeft, int cropTop, int cropRight,
-    int cropBottom, uint8_t multiDisplayMode);
+    int cropBottom, uint8_t multiDisplayMode, int setupPhase);
 
 namespace {
 
@@ -129,7 +129,7 @@ extern "C" __declspec(dllexport) void __fastcall ApplySettings(
     uint8_t vrs, int frameGenType, int frameGenSize, int frameGenMode, float frameGenMultiplier, float frameGenTarget, int frameGenFlowScale,
     uint8_t clipCursor, uint8_t adjustCursorSpeed, uint8_t hideCursor, uint8_t scaleCursor, int syncMode, int maxFrameLatency, uint8_t gsyncSupport,
     uint8_t hdrSupport, int captureApi, int queueTarget, uint8_t drawFps, int gpuId, int displayId, int cropLeft, int cropTop, int cropRight,
-    int cropBottom, uint8_t multiDisplayMode) {
+    int cropBottom, uint8_t multiDisplayMode, int setupPhase) {
     // In the log, so a comparison of scalers or frame generation settings can be lined up with the addon logs (Lossless Scaling's own numbers).
     LOG_INFO("Core", "ApplySettings: scalingMode=%d fit=%d type=%d subtype=%d factor=%.2f sharpness=%d | frameGen type=%d size=%d mode=%d mult=%.2f target=%.1f flowScale=%d | capture=%d sync=%d maxLatency=%d queue=%d",
              scalingMode, scalingFitMode, scalingType, scalingSubtype, scaleFactor, sharpness, frameGenType, frameGenSize, frameGenMode, frameGenMultiplier,
@@ -139,7 +139,7 @@ extern "C" __declspec(dllexport) void __fastcall ApplySettings(
         g_realApplySettings(scalingMode, scalingFitMode, scalingType, scalingSubtype, scaleFactor, resizeBeforeScale, sharpness, vrs, frameGenType,
                             frameGenSize, frameGenMode, frameGenMultiplier, frameGenTarget, frameGenFlowScale, clipCursor, adjustCursorSpeed, hideCursor,
                             scaleCursor, syncMode, maxFrameLatency, gsyncSupport, hdrSupport, captureApi, queueTarget, drawFps, gpuId, displayId,
-                            cropLeft, cropTop, cropRight, cropBottom, multiDisplayMode);
+                            cropLeft, cropTop, cropRight, cropBottom, multiDisplayMode, setupPhase);
     RealFrameHook::SetSettings(frameGenType, captureApi, scalingType, hdrSupport != 0);
     eam::EventBus::Instance().Publish(EAM_EVENT_SETTINGS_APPLIED);
 }

@@ -106,7 +106,13 @@ static void PureChecks() {
     Check("status: none is plural", StatusCounts(0, 0).find("   |   0 addons, 0 on") != std::string::npos);
     Check("status: a live reason precedes counts", WithLiveStatus("A", "Neural Rendering", "12 ms") == "Neural Rendering: 12 ms   |   A" && WithLiveStatus("A", "x", "") == "A");
     RealFrameHook::Diagnostics capture;capture.configured=true;capture.capture=0;capture.fg=1;capture.runtimeVersion="9.9.9";capture.runtimeChecked=true;
-    Check("status: actual runtime and unsupported DXGI are identifiable", CaptureSummary(capture).find("LS 9.9.9 (unverified) | DXGI")!=std::string::npos);
+    Check("status: unknown runtime does not guess the capture layout", CaptureSummary(capture).find("LS 9.9.9 (unverified) | other (0)")!=std::string::npos);
+    capture.runtime=EamLsRuntime::V330;capture.runtimeVersion="3.3.0.0";
+    Check("status: 3.3 WGC and LSFG 4", CaptureSummary(capture).find("WGC (0) | FG LSFG 4 (1)")!=std::string::npos);
+    capture.capture=1;capture.fg=2;
+    Check("status: 3.3 DXGI and LSFG 3", CaptureSummary(capture).find("DXGI (1) | FG LSFG 3 (2)")!=std::string::npos);
+    capture.runtime=EamLsRuntime::V322;capture.runtimeVersion="3.2.2.0";capture.fg=1;
+    Check("status: 3.2.2 WGC and LSFG 3", CaptureSummary(capture).find("WGC (1) | FG LSFG 3 (1)")!=std::string::npos);
     Check("status: idle is not diagnosed as a hook failure", CaptureObservation(capture,1000).find("may be idle")!=std::string::npos);
     capture.dispatches=10;
     Check("status: standalone dispatches do not claim idle or require NR", CaptureObservation(capture,1000)=="10 LS compute dispatches observed | no neural capture callbacks recorded");

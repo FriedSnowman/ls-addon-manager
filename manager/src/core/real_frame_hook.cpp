@@ -1,11 +1,9 @@
 #include "real_frame_hook.h"
-#include "eam/shader_identity.h"
-#include "eam/real_frame_status.h"
+#include "eam/ls_shaders.h"
 #include "../host/host_impl.h"
 #include "../addon/file_hash.h"
 #include <wrl/client.h>
 #include <atomic>
-#include <cstring>
 #include <mutex>
 #include <vector>
 #include <cstdio>
@@ -13,13 +11,8 @@
 using Microsoft::WRL::ComPtr;
 namespace RealFrameHook {
 namespace {
-// Bytecode identities of the independently traced LS 3.2.2 WGC path. No proprietary
-// shader bytes are distributed. Required transforms pause on unsupported profiles.
-constexpr char kCapture[] = "214a8ad496c0ffff58e9739d4be085a450d82eaaf23e2ad21dea8b251872880f";
-constexpr char kCopy[] = "14e1e62485505bced3d2d9946fc591255ee43b49927f50b4153fe56cc0242ce8";
-constexpr char kNis[] = "fc8f0300fec6f80250b8ec605265ba91c80f1d897fe799004f2cb95e14ca3d02";
 std::atomic<uint64_t> settings{0}, serial{0}, epochs{0};
-std::atomic<bool> runtimeVerified{false};
+std::atomic<EamLsRuntime> runtime{EamLsRuntime::Unknown};
 std::atomic<bool> runtimeChecked{false}, hookFailed{false};
 std::atomic<uint64_t> dispatches{0}, captures{0}, lastDispatch{0}, lastCapture{0}, settingsAt{0};
 std::mutex diagnosticMutex;
@@ -40,11 +33,6 @@ void PauseUnsupported(eam::HostImpl* host, EamFrameSupport reason, const char* d
     if(*detail)host->Log(EAM_LOG_WARN,detail);
     support=reason;
     while(host->RealFrameRequired())Sleep(25);
-}
-bool Match(const eam::ShaderSha256& sha, const char* hex) {
-    auto digit=[](char c){ return c<='9'?c-'0':c-'a'+10; };
-    for(size_t i=0;i<sha.size();++i)if(sha[i]!=(digit(hex[i*2])*16+digit(hex[i*2+1])))return false;
-    return true;
 }
 ComPtr<ID3D11Texture2D> Texture(ID3D11View* view) {
     ComPtr<ID3D11Resource> resource;ComPtr<ID3D11Texture2D> texture;
@@ -79,7 +67,7 @@ bool Transform(eam::HostImpl* host, ID3D11DeviceContext* ctx, ID3D11Texture2D* o
             return false;
         }
     }
-    // WGC's originals have a mip chain; these verified consumers sample mip zero.
+    // Only mip zero is consumed, including on WGC textures with a mip chain.
     ctx->CopySubresourceRegion(state.transformed.Get(),0,0,0,0,original,0,nullptr);
     EamRealFrame frame{};frame.context=ctx;frame.original=original;frame.output=state.transformed.Get();
     frame.width=d.Width;frame.height=d.Height;frame.encoding=sdr?EamFrameEncoding::Sdr709:EamFrameEncoding::ScRgb;
@@ -91,8 +79,8 @@ bool Transform(eam::HostImpl* host, ID3D11DeviceContext* ctx, ID3D11Texture2D* o
 }
 void VerifyRuntime(HMODULE module) {
     wchar_t path[32768]{};
-    runtimeVerified=module && GetModuleFileNameW(module,path,32768) &&
-        eam::FileSHA256(path)==EamSupportedLsSha256;
+    runtime = module && GetModuleFileNameW(module,path,32768)
+        ? EamIdentifyLs(eam::FileSHA256(path)) : EamLsRuntime::Unknown;
     DWORD ignored=0;
     const DWORD size=GetFileVersionInfoSizeW(path,&ignored);
     std::vector<unsigned char> bytes(size);
@@ -109,12 +97,12 @@ void SetSettings(int fg,int capture,int scaler,bool hdr) {
     const uint64_t generation=(++epochs)<<32;
     settings=generation|(uint64_t(fg&255))|(uint64_t(capture&255)<<8)|(uint64_t(scaler&255)<<16)|(uint64_t(hdr)<<24);
     dispatches=0;captures=0;lastDispatch=0;lastCapture=0;settingsAt=GetTickCount64();
-    const auto profile=EamProfileSupport(runtimeVerified,true,fg,capture,scaler);
+    const auto profile=EamProfileSupport(runtime,true,fg,capture,scaler);
     support=profile==EamFrameSupport::Ready?EamFrameSupport::Waiting:profile;
     { std::lock_guard<std::mutex> lock(diagnosticMutex);diagnostic.captureError.clear();diagnostic.width=0;diagnostic.height=0;diagnostic.format=0; }
 }
 EamFrameSupport Support(){
-    if(runtimeChecked&&!runtimeVerified)return EamFrameSupport::UnsupportedRuntime;
+    if(runtimeChecked && runtime==EamLsRuntime::Unknown)return EamFrameSupport::UnsupportedRuntime;
     if(hookFailed)return EamFrameSupport::HookUnavailable;
     return support.load();
 }
@@ -136,7 +124,7 @@ void ObserveDevice(ID3D11Device* device) {
 Diagnostics GetDiagnostics() {
     std::lock_guard<std::mutex> lock(diagnosticMutex);auto d=diagnostic;
     const auto config=settings.load();d.configured=config!=0;d.fg=config&255;d.capture=(config>>8)&255;d.scaler=(config>>16)&255;d.hdr=((config>>24)&1)!=0;
-    d.runtimeChecked=runtimeChecked;d.runtimeVerified=runtimeVerified;d.dispatches=dispatches;d.captures=captures;
+    d.runtimeChecked=runtimeChecked;d.runtime=runtime;d.dispatches=dispatches;d.captures=captures;
     d.lastDispatch=lastDispatch;d.lastCapture=lastCapture;d.settingsAt=settingsAt;return d;
 }
 void Before(eam::HostImpl* host,ID3D11DeviceContext* ctx,UINT x,UINT y,UINT z) {
@@ -149,36 +137,63 @@ void Before(eam::HostImpl* host,ID3D11DeviceContext* ctx,UINT x,UINT y,UINT z) {
     for (;;) {
         config=settings.load();
         const unsigned fg=config&255,capture=(config>>8)&255,scaler=(config>>16)&255;
-        const EamFrameSupport problem=EamProfileSupport(runtimeVerified,config!=0,fg,capture,scaler);
+        const EamFrameSupport problem=EamProfileSupport(runtime,config!=0,fg,capture,scaler);
         if(problem==EamFrameSupport::Ready)break;
         support=problem;
         if(!host->RealFrameRequired())return;
         Sleep(25);
     }
-    const unsigned fg=config&255,scaler=(config>>16)&255;
+    const auto fg=EamDecodeFg(runtime,config&255);
+    const unsigned scaler=(config>>16)&255;
     ComPtr<ID3D11ComputeShader> cs;ctx->CSGetShader(&cs,nullptr,nullptr);eam::ShaderSha256 sha{};
     if(!eam::ReadShaderSha256(cs.Get(),sha)){
         PauseUnsupported(host,EamFrameSupport::UnrecognizedShader,"No bytecode identity on the LS compute shader; restart LS and check hook installation");
         return;
     }
-    if(fg==1&&Match(sha,kCapture)) {
+    if(fg==EamLsFg::Lsfg3) {
+        if(sha!=eam::ls::Lsfg3Capture)return;
         ComPtr<ID3D11UnorderedAccessView> output;ctx->CSGetUnorderedAccessViews(0,1,&output);
         auto t=Texture(output.Get());
         if(!t){PauseUnsupported(host,EamFrameSupport::UnsupportedTexture,"LS capture output texture is missing");return;}
         D3D11_TEXTURE2D_DESC d{};t->GetDesc(&d);
         if(x!=(d.Width+7)/8||y!=(d.Height+7)/8||z!=1||d.MiscFlags!=0){PauseUnsupported(host,EamFrameSupport::UnsupportedTexture,"LS capture dispatch/texture shape differs from the supported path");return;}
         state.candidate=t;state.candidateSettings=config; // before any luminance/flow/history consumer
-    } else if(fg==0&&Match(sha,scaler==0?kCopy:kNis)) {
-        ctx->CSGetShaderResources(0,1,&state.savedView);auto t=Texture(state.savedView.Get());
-        if(!t){PauseUnsupported(host,EamFrameSupport::UnsupportedTexture,"LS scaler input texture is missing");return;}
-        if(state.savedView){D3D11_SHADER_RESOURCE_VIEW_DESC v{};state.savedView->GetDesc(&v);if(v.ViewDimension!=D3D11_SRV_DIMENSION_TEXTURE2D||v.Texture2D.MostDetailedMip!=0){PauseUnsupported(host,EamFrameSupport::UnsupportedTexture,"LS scaler input view is not a mip-zero 2D texture");return;}}
-        if(Transform(host,ctx,t.Get(),config)) {
-            ID3D11ShaderResourceView* v=state.transformedView.Get();ctx->CSSetShaderResources(0,1,&v);state.replace=true;
+        return;
+    }
+
+    // LSFG 4 reads the capture once for both colour history and motion analysis.
+    // Substitute t0 before that dispatch, never at the later per-present scaler.
+    if(fg==EamLsFg::Lsfg4) {
+        if(sha!=eam::ls::Lsfg4Capture)return;
+    } else if(scaler==0 ? sha!=eam::ls::Copy : (sha!=eam::ls::Nis && sha!=eam::ls::NisHdr)) {
+        return;
+    }
+    ctx->CSGetShaderResources(0,1,&state.savedView);
+    auto t=Texture(state.savedView.Get());
+    if(!t){PauseUnsupported(host,EamFrameSupport::UnsupportedTexture,"LS capture input texture is missing");return;}
+    D3D11_SHADER_RESOURCE_VIEW_DESC view{};state.savedView->GetDesc(&view);
+    if(view.ViewDimension!=D3D11_SRV_DIMENSION_TEXTURE2D || view.Texture2D.MostDetailedMip!=0) {
+        PauseUnsupported(host,EamFrameSupport::UnsupportedTexture,"LS capture input is not a mip-zero 2D texture");
+        return;
+    }
+    if(fg==EamLsFg::Lsfg4) {
+        // WGC can deliver one more old-size input after a resize. Dispatch
+        // dimensions follow u0, while the transform must still use t0's size.
+        ComPtr<ID3D11UnorderedAccessView> output;ctx->CSGetUnorderedAccessViews(0,1,&output);
+        auto history=Texture(output.Get());
+        D3D11_TEXTURE2D_DESC d{};if(history)history->GetDesc(&d);
+        if(!history || x!=(d.Width+63)/64 || y!=(d.Height+63)/64 || z!=1) {
+            PauseUnsupported(host,EamFrameSupport::UnsupportedTexture,"LSFG 4 capture dispatch differs from the supported path");
+            return;
         }
+    }
+    if(Transform(host,ctx,t.Get(),config)) {
+        ID3D11ShaderResourceView* v=state.transformedView.Get();ctx->CSSetShaderResources(0,1,&v);state.replace=true;
     }
 }
 void After(eam::HostImpl* host,ID3D11DeviceContext* ctx,UINT,UINT,UINT,bool executed) {
     if(state.replace) { ID3D11ShaderResourceView* v=state.savedView.Get();ctx->CSSetShaderResources(0,1,&v);state.replace=false; }
+    state.savedView.Reset();
     if(!executed||!state.candidate)return;
     // Finish the exact capture identified by Before even if settings changed during
     // the dispatch. The next capture will enter a new epoch; this one still needs NR.
