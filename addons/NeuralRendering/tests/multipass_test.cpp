@@ -111,6 +111,52 @@ int wmain() {
             retire();
             printf("PASS %u-pass identity, independent histories, guides/reset, anchor and retirement\n", count);
         }
+        // Changing the final reconstruction does not change the model's input. A new
+        // scRGB white or encoding curve must restart both histories on exactly one frame.
+        for (Encoding encoding : {Encoding::Sdr709, Encoding::ScRgb}) {
+            Require(configure(0, 0) == 1, "Fixture remained live");
+            settings.passes = 2;
+            pipeline = std::make_unique<Pipeline>();
+            pipeline->Initialize(device.Get(), w, h, encoding, settings);
+            EamRealFrame sample = frame;
+            sample.sequence = 0;
+            const bool hdr = encoding == Encoding::ScRgb;
+            ComPtr<ID3D11Texture2D> capture, result;
+            if (hdr) {
+                auto d = desc;
+                d.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+                d.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
+                d.Usage = D3D11_USAGE_DEFAULT;
+                d.CPUAccessFlags = 0;
+                std::vector<uint16_t> grey(w * h * 4, 0x3800); // 0.5 in FP16
+                D3D11_SUBRESOURCE_DATA init{grey.data(), w * 8, 0};
+                Check(device->CreateTexture2D(&d, &init, &capture), "Create scRGB capture");
+                Check(device->CreateTexture2D(&d, nullptr, &result), "Create scRGB handoff");
+                sample.encoding = EamFrameEncoding::ScRgb;
+                sample.original = capture.Get();
+                sample.output = result.Get();
+            }
+            auto step = [&](unsigned proxy, float white, bool reset) {
+                auto c = settings.composition;
+                c.reversible = proxy;
+                c.whiteNits = white;
+                const unsigned offset = evaluates();
+                ++sample.sequence;
+                pipeline->Process(sample, c);
+                Require(evaluates() == offset + 2 && live() == 2 && !shutdowns(), "Model chain changed");
+                for (unsigned i = 0; i < 2; ++i)
+                    Require(trace()[offset + i].reset == unsigned(reset), "Unexpected proxy history reset");
+            };
+            step(0, 203, true);
+            step(0, 300, hdr);
+            step(0, 300, false);
+            step(1, 300, hdr);
+            step(2, 300, false);
+            step(4, 300, hdr);
+            step(3, 300, false);
+            retire();
+        }
+        puts("PASS live reference white and proxy changes reset only affected histories");
         for (bool creation : {true, false}) {
             for (unsigned failed : {2u, 3u, PipelineSettings::MaxPasses}) {
                 Require(configure(creation ? failed : 0, creation ? 0 : failed) == 1, "Fixture remained live");

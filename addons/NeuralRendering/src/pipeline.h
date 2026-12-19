@@ -76,7 +76,7 @@ class Pipeline {
     OpticalFlow flow_;
     Model model_;
     std::vector<std::unique_ptr<Model>> extraModels_;
-    PipelineSettings settings_;
+    CompositionSettings lastComposition_;
     PipelineMetrics metrics_;
     Encoding encoding_ = Encoding::Sdr709;
     int previous_ = -1;

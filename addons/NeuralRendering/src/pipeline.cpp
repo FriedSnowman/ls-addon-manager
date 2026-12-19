@@ -112,7 +112,6 @@ void Pipeline::SharedFence(ComPtr<ID3D11Fence> &f11, ComPtr<ID3D12Fence> &f12) {
 }
 void Pipeline::Initialize(ID3D11Device *device, unsigned w, unsigned h, Encoding encoding, const PipelineSettings &s) {
     Mark(Stage::Resources);
-    settings_ = s;
     encoding_ = encoding;
     if (s.scalePercent < 25 || s.scalePercent > 100 || s.flowQuality < 1 || s.flowQuality > 3 ||
         s.passes < 1 || s.passes > PipelineSettings::MaxPasses)
@@ -281,7 +280,12 @@ void Pipeline::Process(const EamRealFrame &frame, const CompositionSettings &set
     cursor_ = (index + 1) % 3;
     ReadTimings(slot);
     const uint64_t now = GetTickCount64();
-    bool reset = reset_ || previous_ < 0 || frame.sequence != lastSequence_ + 1 || now - lastFrameTick_ > 250;
+    // Compare against the last processed capture, even if the panel changed
+    // several times between frames. Both the model and flow see this proxy.
+    const bool proxyChanged = encoding_ == Encoding::ScRgb &&
+                              (settings.whiteNits != lastComposition_.whiteNits ||
+                               settings.ProxyCurve() != lastComposition_.ProxyCurve());
+    bool reset = reset_ || proxyChanged || previous_ < 0 || frame.sequence != lastSequence_ + 1 || now - lastFrameTick_ > 250;
     ComPtr<ID3D11ShaderResourceView> original;
     D3D11_SHADER_RESOURCE_VIEW_DESC sd{};
     sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
@@ -383,6 +387,7 @@ void Pipeline::Process(const EamRealFrame &frame, const CompositionSettings &set
     ctx->Flush();
     previous_ = index;
     lastSequence_ = frame.sequence;
+    lastComposition_ = settings;
     lastFrameTick_ = now;
     reset_ = false;
     ++metrics_.accepted;

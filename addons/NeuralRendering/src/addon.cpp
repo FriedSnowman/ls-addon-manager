@@ -433,9 +433,9 @@ EAM_EXPORT void AddonRenderSettings() {
         if (ImGui::Combo("HDR proxy", &proxy,
                          "Knee (default)\0Neutwo composed\0Neutwo replace\0Hybrid composed\0Hybrid replace\0")) {
             settings.composition.reversible = proxy;
-            rebuild = true;
+            changed = true;
         }
-        rebuild |= ImGui::SliderFloat("scRGB reference white", &settings.composition.whiteNits, 80, 1000, "%.0f nits",
+        changed |= ImGui::SliderFloat("scRGB reference white", &settings.composition.whiteNits, 80, 1000, "%.0f nits",
                                       ImGuiSliderFlags_AlwaysClamp);
         int reconstruction = int(settings.composition.reconstruction);
         if (ImGui::Combo("Reconstruction", &reconstruction, "Classic\0Matched residual (default)\0")) {
@@ -445,8 +445,9 @@ EAM_EXPORT void AddonRenderSettings() {
         changed |= ImGui::Checkbox("Apply model result", &settings.composition.apply);
         ImGui::TextWrapped(
             "Detail and colour default to 1. Replace proxies use the model image directly. Apply-off keeps "
-            "processing active for comparison. Working resolution and model changes rebuild the pipeline "
-            "after release; capture waits during rebuilding.");
+            "processing active for comparison. Changes to the HDR input curve or reference white reset "
+            "scRGB history immediately. Working resolution and model changes rebuild the pipeline "
+            "after release. Capture waits during rebuilding.");
     }
     if (ImGui::Button("Retry initialization")) {
         rebuild = true;
