@@ -1,16 +1,25 @@
 # Addon Manager for Lossless Scaling - REDUX
 
-> Scaling requires **Windows 11 24H2 (build 26100) or newer** and **Capture API → WGC** in Lossless Scaling.
-
 ![Build 1 manager UI preview with DLSS5 enabled](docs/images/build-1-manager.png)
 
-- **Completely new DLSS5 implementation**
+- **Completely new DLSS 5 Neural Rendering implementation**
 - Bug fixes
 - It's blue because I like blue
 
-## New DLSS5 addon
+> Scaling requires **Windows 11 24H2 (build 26100) or newer** and **Capture API → WGC** in Lossless Scaling.
 
-The old addon had some serious architectural problems and didn't match the visuals of other established projects. The DLSS5 addon has been replaced with a new NVIDIA-only implementation in [addons/NeuralRendering](addons/NeuralRendering).
+### Why not inject OptiScaler/RenoDX etc for DLSS 5 and FG?
+
+- Works off of the game's display output alone
+- Doesn't trigger anticheat (but please don't complain if you get banned whatever reason they feel like)
+- Best compatibility
+- Still looks fantastic
+
+### Why not inject DLSS 5 to Lossless Scaling?
+
+DLSS 5 needs to run **before** frame generation or there's no GPU on this planet that can handle it.
+
+## DLSS 5 Details
 
 ```mermaid
 ---
