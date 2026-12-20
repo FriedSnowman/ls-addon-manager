@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed a crash when Lossless Scaling exited or relaunched with Neural Rendering enabled. The manager now skips shutdown callbacks into addons that Windows may already have unloaded.
+
 ## Build 9 (2026-12-20)
 
 - **Scaling requirements.** Scaling now requires **Windows 11 24H2 (build 26100) or newer** and **Capture API → WGC** in a verified Lossless Scaling build (3.3.0.0 or 3.2.2.0). The manager blocks scaling and explains how to fix an unsupported setup, even when all addons are off. This prevents Lossless Scaling from silently switching to DXGI on older Windows versions.

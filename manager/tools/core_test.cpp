@@ -512,8 +512,27 @@ static void TestInstanceGuard(const fs::path& T) {
     std::string upper = a; for (char& c : upper) c = (char)toupper((unsigned char)c);
     Check("...also when the folder is written in capitals or with a trailing separator", ClaimInChild(upper) == 3 && ClaimInChild(a + "/") == 3);
     Check("a process in another folder is not affected", ClaimInChild(b) == 0);
-    instance::Release();
-    Check("once the first lets go, the folder is free again", ClaimInChild(a) == 0);
+
+    // Both Stop and destruction can reach addon code. On process exit the addon
+    // may already be detached, but the next process still needs the folder.
+    struct Probe {
+        bool& stopped;
+        bool& destroyed;
+        void Stop() { stopped = true; }
+        ~Probe() { destroyed = true; }
+    };
+    bool stopped = false, destroyed = false;
+    std::unique_ptr<Probe> manager(new Probe{stopped, destroyed});
+    auto* original = manager.get();
+    instance::Detach(manager, &a);
+    Check("process exit skips shutdown and disarms the static owner", !manager && !stopped && !destroyed);
+    Check("a relaunch can claim the folder during process exit", ClaimInChild(a) == 0);
+    if (!manager && !destroyed) manager.reset(original);   // reclaim the probe for the explicit unload test
+
+    Check("the manager can claim the folder again", instance::Claim(std::wstring(a.begin(), a.end())));
+    instance::Detach(manager, nullptr);
+    Check("explicit unload stops and destroys the manager", !manager && stopped && destroyed);
+    Check("explicit unload releases the folder", ClaimInChild(a) == 0);
 }
 
 // ---- an addon built against API 1.0 (manager 0.7.0), calling today's host through the declarations it was built with

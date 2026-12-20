@@ -75,11 +75,13 @@ the key (the addon starts on).
 | Export | Signature | |
 |--------|-----------|---|
 | `AddonInitialize` | `void(IHost*, ImGuiContext*, void*, void*, void*)` | required: the host, the shared ImGui context and its allocator |
-| `AddonShutdown` | `void()` | required |
+| `AddonShutdown` | `void()` | required for explicit addon unload |
 | `GetAddonCapabilities` | `uint32_t()` | required: a bit mask, below |
 | `AddonRenderSettings` | `void()` | draws the addon's panel (with `EAM_CAP_HAS_SETTINGS`) |
 | `AddonInterceptResource` | `bool(const wchar_t*, const wchar_t*, const void**, uint32_t*)` | replace one of Lossless Scaling's built-in shaders |
 | `GetAddonName` / `Version` / `Author` / `Description` | `const char*()` | shown in the manager |
+
+When Windows terminates the process, addon DLLs may already have detached before the manager runs. The manager skips both `EAM_EVENT_HOST_SHUTDOWN` and `AddonShutdown` in that case. Save settings as they change and keep static destructors independent of the host.
 
 Capabilities: `EAM_CAP_HAS_SETTINGS`, `EAM_CAP_REQUIRES_RESTART` (enabling or disabling needs a restart), `EAM_CAP_D3D11_DEVICE_ACCESS`
 (ask for Lossless Scaling's device and context), `EAM_CAP_DISPATCH_HOOK` (pre and post `Dispatch` callbacks).

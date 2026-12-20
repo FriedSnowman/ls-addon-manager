@@ -141,7 +141,6 @@ void Manager::Stop() {
     ShaderHook::UninstallHooks();
     addons.reset();   // stops and unloads the addons
     host.reset();
-    eam::instance::Release();
     eam::Logger::Instance().Shutdown();
 }
 
@@ -195,14 +194,13 @@ extern "C" __declspec(dllexport) void __fastcall ApplySettings(
     eam::EventBus::Instance().Publish(EAM_EVENT_SETTINGS_APPLIED);
 }
 
-BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
+BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(module);
         g_manager = std::make_unique<Manager>();
         if (!g_manager->Start()) { g_manager.reset(); return FALSE; }
-    } else if (reason == DLL_PROCESS_DETACH && g_manager) {
-        g_manager->Stop();
-        g_manager.reset();
+    } else if (reason == DLL_PROCESS_DETACH) {
+        eam::instance::Detach(g_manager, reserved);
     }
     return TRUE;
 }

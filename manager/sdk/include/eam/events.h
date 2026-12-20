@@ -8,7 +8,7 @@ enum EamEvent : uint32_t {
     EAM_EVENT_ADDON_UNLOADED     = 2,   // an addon has stopped (switched off, or unloaded); payload EamAddonEventData
     EAM_EVENT_SETTINGS_CHANGED   = 3,   // reserved: not sent (yet)
     EAM_EVENT_SHADER_INTERCEPTED = 4,   // reserved: not sent (yet); its payload would be EamShaderEventData
-    EAM_EVENT_HOST_SHUTDOWN      = 5,   // Lossless Scaling is closing; no payload
+    EAM_EVENT_HOST_SHUTDOWN      = 5,   // explicit manager unload only, skipped at process exit (no payload)
     EAM_EVENT_SETTINGS_APPLIED   = 6,   // Lossless Scaling has just applied its settings (its ApplySettings returned); no payload
     EAM_EVENT_D3D11_DEVICE_READY = 7,   // Lossless Scaling made a D3D11 device (IHost::GetD3D11Device has it now); no payload
     EAM_EVENT_D3D11_DEVICE_CHANGED = 8, // ...and it replaces an earlier one: drop anything made on the old device; sent before DEVICE_READY
