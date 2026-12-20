@@ -103,7 +103,7 @@ with source for four addons that do what Lossless Scaling alone cannot:
 Around them, the manager installs and switches addons, shows the machine's load at a glance, explains what limits your frame rate, backs every setting up and
 supports manual installation. It is free and unofficial: not affiliated with the Lossless Scaling developers. The manager is MIT-licensed; the new Neural Rendering addon is GPL-3.0-only. Read the [disclaimer](DISCLAIMER.md) before installing.
 
-[Build workflow](.github/workflows/build.yml)
+[Release workflow](.github/workflows/release.yml)
 &nbsp; **0.9.15 upstream baseline**, ~~on the way to 1.0 (roadmap)~~ &nbsp;·&nbsp; Lossless Scaling 3.3.0.0 and 3.2.2.0 &nbsp;·&nbsp; Windows 11 24H2 or newer, x64
 
 > [!TIP]
@@ -396,7 +396,7 @@ The notes file can be outside the repository and does not need to be committed. 
 
 For a **GitHub prerelease**, use an annotated tag such as `build-10-rc-1`. The installer filename includes `rc-1` and the app displays **Build 10**. The manager's update check skips prereleases. Testers who want the final Build 10 should install it manually because it shares the same build number.
 
-The **build** workflow runs fast smoke tests on branch pushes, pull requests, or manually from the Actions tab without a new commit. The **release** workflow runs independently on tag pushes, repeats those tests, then compiles, packages and verifies the installer before publishing. It does not consume the build workflow's output. A transient failure can be retried from the Actions tab. Build numbers must be between 1 and 65535.
+GitHub Actions builds run only when you push a `build-*` tag. The **release** workflow validates the tag, runs fast smoke tests, then compiles, packages and verifies the installer before publishing. You can retry a failed run from the Actions tab. Build numbers must be between 1 and 65535.
 
 ~~For the manager and Neural Rendering only, follow the local build guide and run `tools/build_local_nr.ps1`.~~ That build script is retired.
 
