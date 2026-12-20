@@ -33,10 +33,11 @@ jobs:
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          if ($env:RELEASE_TAG -cnotmatch '^build-([1-9][0-9]*)$') {
-            throw 'Release tags must be build-1, build-2, etc.'
+          if ($env:RELEASE_TAG -cnotmatch '^build-([1-9][0-9]*)(?:-rc-([1-9][0-9]*))?$') {
+            throw 'Use build-<number> or build-<number>-rc-<candidate>.'
           }
           $number = $Matches[1]
+          $rc = $Matches[2]
           if ($number.Length -gt 5 -or [int]$number -gt 65535) {
             throw "Release tag $env:RELEASE_TAG exceeds the maximum build number 65535."
           }
@@ -55,7 +56,8 @@ jobs:
           $notesPath = Join-Path $env:RUNNER_TEMP 'release-notes.md'
           $notes.TrimEnd() | Set-Content -LiteralPath $notesPath -Encoding utf8
           "number=$number" >> $env:GITHUB_OUTPUT
-          "installer=dist/LSAddonManager-build-$number-x64.exe" >> $env:GITHUB_OUTPUT
+          "rc=$rc" >> $env:GITHUB_OUTPUT
+          "installer=dist/LSAddonManager-$env:RELEASE_TAG-x64.exe" >> $env:GITHUB_OUTPUT
           "notes=$notesPath" >> $env:GITHUB_OUTPUT
 
       - name: Fast smoke tests
@@ -78,8 +80,11 @@ jobs:
       - name: Package and verify installer
         env:
           BUILD_NUMBER: ${{ steps.version.outputs.number }}
+          RC_NUMBER: ${{ steps.version.outputs.rc }}
         run: |
-          powershell -NoProfile -File tools/package.ps1 -Build $env:BUILD_NUMBER
+          $suffix = @()
+          if ($env:RC_NUMBER) { $suffix = @('-PackageSuffix', "rc-$env:RC_NUMBER") }
+          powershell -NoProfile -File tools/package.ps1 -Build $env:BUILD_NUMBER @suffix
           if ($LASTEXITCODE -ne 0) { throw 'Release packaging failed.' }
 
       - name: Publish release assets
@@ -88,24 +93,36 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
           BUILD_NUMBER: ${{ steps.version.outputs.number }}
+          RC_NUMBER: ${{ steps.version.outputs.rc }}
           RELEASE_INSTALLER: ${{ steps.version.outputs.installer }}
           RELEASE_NOTES: ${{ steps.version.outputs.notes }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $false
-          $release = gh release view $env:RELEASE_TAG --json assets 2>$null
+          # Only an exact stable tag may publish without the prerelease flags, including on reruns.
+          $options = @('--notes-file', $env:RELEASE_NOTES)
+          if ($env:RC_NUMBER -and $env:RELEASE_TAG -ceq "build-$env:BUILD_NUMBER-rc-$env:RC_NUMBER") {
+            $options += @('--title', "Build $env:BUILD_NUMBER RC $env:RC_NUMBER", '--prerelease', '--latest=false')
+          } elseif (!$env:RC_NUMBER -and $env:RELEASE_TAG -ceq "build-$env:BUILD_NUMBER") {
+            $options += @('--title', "Build $env:BUILD_NUMBER")
+          } else {
+            throw 'Release tag does not match the validated build and candidate numbers.'
+          }
+          $release = gh release view $env:RELEASE_TAG --json assets,isPrerelease 2>$null
           if ($LASTEXITCODE -eq 0) {
+            $existing = $release | ConvertFrom-Json
+            if ($existing.isPrerelease -ne [bool]$env:RC_NUMBER) { throw 'Refusing to change the release channel.' }
             gh release upload $env:RELEASE_TAG $env:RELEASE_INSTALLER "$env:RELEASE_INSTALLER.sha256" --clobber
             if ($LASTEXITCODE -ne 0) { throw 'Uploading the release assets failed.' }
             # Reruns also migrate releases made by the old ZIP-based workflow.
-            $legacyZip = "LSAddonManager-build-$env:BUILD_NUMBER-x64.zip"
-            foreach ($asset in ($release | ConvertFrom-Json).assets) {
+            $legacyZip = "LSAddonManager-$env:RELEASE_TAG-x64.zip"
+            foreach ($asset in $existing.assets) {
               if ($asset.name -in @($legacyZip, "$legacyZip.sha256")) {
                 gh release delete-asset $env:RELEASE_TAG $asset.name --yes
                 if ($LASTEXITCODE -ne 0) { throw 'Removing a legacy ZIP asset failed.' }
               }
             }
-            gh release edit $env:RELEASE_TAG --title "Build $env:BUILD_NUMBER" --notes-file $env:RELEASE_NOTES --draft=false
+            gh release edit $env:RELEASE_TAG --draft=false @options
           } else {
-            gh release create $env:RELEASE_TAG $env:RELEASE_INSTALLER "$env:RELEASE_INSTALLER.sha256" --verify-tag --title "Build $env:BUILD_NUMBER" --notes-file $env:RELEASE_NOTES
+            gh release create $env:RELEASE_TAG $env:RELEASE_INSTALLER "$env:RELEASE_INSTALLER.sha256" --verify-tag @options
           }
           if ($LASTEXITCODE -ne 0) { throw 'Publishing the release assets failed.' }

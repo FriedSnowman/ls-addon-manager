@@ -385,6 +385,8 @@ git push origin build-6
 
 The notes file can be outside the repository and does not need to be committed. After the tests and installer checks pass, the workflow creates **Build 6** with the tag message as its release notes and two assets: `LSAddonManager-build-6-x64.exe` and `LSAddonManager-build-6-x64.exe.sha256`. The installer includes all four addons, required upscaler runtimes, documentation, licences and corresponding NR source; the DLSS5 model DLL is not included. Lightweight tags and empty tag messages are rejected. Rerunning updates the assets and release notes and removes the old release ZIP and its checksum if present.
 
+For a **GitHub prerelease**, use an annotated tag such as `build-10-rc-1`. The installer filename includes `rc-1` and the app displays **Build 10**. The manager's update check skips prereleases. Testers who want the final Build 10 should install it manually because it shares the same build number.
+
 The **build** workflow runs fast smoke tests on branch pushes, pull requests, or manually from the Actions tab without a new commit. The **release** workflow runs independently on tag pushes, repeats those tests, then compiles, packages and verifies the installer before publishing. It does not consume the build workflow's output. A transient failure can be retried from the Actions tab. Build numbers must be between 1 and 65535.
 
 ~~For the manager and Neural Rendering only, follow the local build guide and run `tools/build_local_nr.ps1`.~~ That build script is retired.
