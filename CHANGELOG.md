@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## Build 9 (2026-12-20)
 
-- Scaling now requires **Windows 11 24H2 (build 26100) or newer** and **Capture API → WGC** in a verified Lossless Scaling build. The manager shows an error before scaling starts, even when all addons are off. This prevents LS from silently switching to DXGI on older Windows versions.
+- **Scaling requirements.** Scaling now requires **Windows 11 24H2 (build 26100) or newer** and **Capture API → WGC** in a verified Lossless Scaling build (3.3.0.0 or 3.2.2.0). The manager blocks scaling and explains how to fix an unsupported setup, even when all addons are off. This prevents Lossless Scaling from silently switching to DXGI on older Windows versions.
+- **HDR fixes.** Neural Rendering better preserves scRGB colours during composition and Picture adjustments. Changes to the HDR proxy and reference white take effect on the next capture. DLSS, FSR and XeSS now convert colours to the output format, and comparison screenshots match the upscaler's highlight curve.
 
 ## Build 8 (2026-12-19)
 
