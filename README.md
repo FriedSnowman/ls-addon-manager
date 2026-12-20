@@ -1,7 +1,6 @@
 # Addon Manager for Lossless Scaling - REDUX
 
-> [!IMPORTANT]
-> Scaling requires **Windows 11 24H2 (build 26100) or newer** and **Capture API → WGC** in the active Lossless Scaling profile. The manager checks these requirements before every start, even with all addons disabled. It must also recognize the original LS DLL to verify the selected API. See [troubleshooting](#if-something-goes-wrong).
+> Scaling requires **Windows 11 24H2 (build 26100) or newer** and **Capture API → WGC** in Lossless Scaling.
 
 ![Build 1 manager UI preview with DLSS5 enabled](docs/images/build-1-manager.png)
 
