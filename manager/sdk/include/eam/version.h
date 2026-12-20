@@ -17,6 +17,8 @@
 #define EAM_VERSION_STRING "Build " EAM_STRINGIFY(EAM_BUILD_NUMBER)
 #else
 #define EAM_VERSION_STRING "Development"
+// Unnumbered builds predate every numbered release for update comparisons.
+#define EAM_BUILD_NUMBER 0u
 #endif
 
 // The addon API: what an addon can rely on. This is what IHost::GetHostVersion() reports and what an addon's
