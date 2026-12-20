@@ -11,7 +11,7 @@
 ### Why not inject OptiScaler/RenoDX etc for DLSS 5 and FG?
 
 - Works off of the game's display output alone
-- Doesn't trigger anticheat (but please don't complain if you get banned whatever reason they feel like)
+- Doesn't trigger anticheat (but please don't complain if you get banned for whatever reason they feel like)
 - Best compatibility
 - Still looks fantastic
 
