@@ -59,6 +59,8 @@ int wmain(int argc, wchar_t **argv) {
         }
         Check(device->CreateTexture2D(&desc, nullptr, &output), "Output");
         Check(device->CreateTexture2D(&desc, nullptr, &history), "History");
+        ComPtr<ID3D11UnorderedAccessView> historyView;
+        Check(device->CreateUnorderedAccessView(history.Get(), nullptr, &historyView), "History view");
         pipeline->Initialize(device.Get(), w, h, Encoding::Sdr709, s);
         EamRealFrame frame;
         frame.context = ctx.Get(); frame.output = output.Get();
@@ -80,10 +82,10 @@ int wmain(int argc, wchar_t **argv) {
             }
             frame.original = src;
             const auto start = Clock::now();
-            ctx->CopySubresourceRegion(output.Get(), 0, 0, 0, 0, src, 0, nullptr);
-            pipeline->Process(frame, s.composition);
-            if (fg == 3)
-                ctx->CopyResource(src, output.Get());
+            EamFrameWrite write{fg == 3 ? historyView.Get() : nullptr};
+            pipeline->Process(frame, s.composition, {}, &write);
+            if (write.destination != (fg == 3 ? EamFrameDestination::History : EamFrameDestination::Output))
+                throw std::runtime_error("Unexpected handoff destination");
             const double submit = ms(start);
             Check(c4->Signal(done.Get(), 2 * i + 2), "History ready");
             ctx->Flush();

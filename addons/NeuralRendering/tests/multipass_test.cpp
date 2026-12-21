@@ -187,6 +187,33 @@ int wmain() {
                     }
                 }
                 puts("PASS signed FP16 handoff with composition, exact neutral and live Picture");
+                ComPtr<ID3D11UnorderedAccessView> history;
+                Check(device->CreateUnorderedAccessView(capture.Get(), nullptr, &history), "Private history");
+                PictureSettings grade;
+                grade.enabled = true;
+                grade.exposure = 1;
+                grade.sharpen = 1;
+                EamFrameWrite write{history.Get()};
+                auto c = settings.composition;
+                c.detail = c.colour = 0;
+                ++sample.sequence;
+                pipeline->Process(sample, c, {}, &write);
+                Require(write.destination == EamFrameDestination::Original, "Neutral handoff wrote history");
+                ++sample.sequence;
+                pipeline->Process(sample, c, grade, &write);
+                Require(write.destination == EamFrameDestination::Output, "Identity grade must sample original");
+                ++sample.sequence;
+                pipeline->Process(sample, settings.composition, grade, &write);
+                Require(write.destination == EamFrameDestination::History, "Private history unused");
+                context->CopyResource(hdrReadback.Get(), capture.Get());
+                D3D11_MAPPED_SUBRESOURCE historyPixels{};
+                Check(context->Map(hdrReadback.Get(), 0, D3D11_MAP_READ, 0, &historyPixels), "Read private history");
+                const auto *pixel = static_cast<const uint16_t *>(historyPixels.pData);
+                const float red = DirectX::PackedVector::XMConvertHalfToFloat(pixel[0]);
+                const bool alpha = pixel[3] == wide[3];
+                context->Unmap(hdrReadback.Get(), 0);
+                Require(alpha && std::abs(red + .25f) < .002f, "Private history lost signed colour or alpha");
+                puts("PASS private history with signed HDR, Picture and unchanged output");
             }
             retire();
         }

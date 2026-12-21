@@ -36,7 +36,8 @@ class Pipeline {
   public:
     void SetProgress(Progress* progress) { progress_ = progress; }
     void Initialize(ID3D11Device *, unsigned width, unsigned height, Encoding, const PipelineSettings &);
-    void Process(const EamRealFrame &, const CompositionSettings &, const PictureSettings & = {});
+    void Process(const EamRealFrame &, const CompositionSettings &, const PictureSettings & = {},
+                 EamFrameWrite *write = nullptr);
     bool Retire();
     PipelineMetrics Metrics() const { return metrics_; }
     void Invalidate() {
@@ -70,6 +71,8 @@ class Pipeline {
     ComPtr<ID3D11Fence> capture11_, consumed11_, complete11_;
     ComPtr<ID3D12Fence> capture12_, consumed12_;
     ComPtr<ID3D11ComputeShader> bridge_, scRgbCopy_;
+    ComPtr<ID3D11Texture2D> handoff_;
+    ComPtr<ID3D11UnorderedAccessView> handoffView_;
     ComPtr<ID3D12QueryHeap> queries_;
     uint64_t frequency_ = 0, transferValue_ = 0, lastConsumed_ = 0;
     std::array<Slot, 3> slots_;

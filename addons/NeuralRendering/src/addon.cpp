@@ -192,7 +192,7 @@ void Status() {
     host->PublishMetric(Id, "accepted", double(m.accepted), "frames");
     host->PublishMetric(Id, "model_passes", m.passes, "passes");
 }
-bool Frame(const EamRealFrame &frame, void *) {
+bool ProcessFrame(const EamRealFrame &frame, EamFrameWrite *write) {
     static std::chrono::steady_clock::time_point last;
     static uint64_t epoch = 0;
     static FrameDiagnostics diagnostics;
@@ -206,13 +206,15 @@ bool Frame(const EamRealFrame &frame, void *) {
     epoch = frame.epoch;
     lastCaptureAt = GetTickCount64();
     lastIntervalMs = interval;
-    const bool result = service && service->Process(frame);
+    const bool result = service && service->Process(frame, write);
     const double cpuMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - now).count();
     lastCallbackMs = cpuMs;
     if (host && service)
         diagnostics.Record(frame.epoch, interval, cpuMs);
     return result;
 }
+bool Frame(const EamRealFrame &frame, void *) { return ProcessFrame(frame, nullptr); }
+bool WriteFrame(const EamRealFrame &frame, EamFrameWrite &write, void *) { return ProcessFrame(frame, &write); }
 bool Slider(const char *label, float *value, float low, float high) {
     return ImGui::SliderFloat(label, value, low, high, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 }
@@ -276,7 +278,9 @@ EAM_EXPORT void AddonInitialize(IHost *supplied, ImGuiContext *context, void *al
     for (const auto &c : neural::PictureControls)
         settings.picture.*(c.value) = Number(c.key, c.neutral, c.low, c.high);
     service = std::make_unique<neural::Service>();
-    if (!host->SetRealFrameCallback(Frame)) {
+    const bool installed = host->GetHostVersion() >= 0x010500 ? host->SetRealFrameWriter(WriteFrame)
+                                                             : host->SetRealFrameCallback(Frame);
+    if (!installed) {
         service.reset();
         startupError="Another addon owns real-frame processing; disable the conflicting addon and reload NR";
         reporter.Start(Status);
@@ -293,7 +297,10 @@ EAM_EXPORT void AddonShutdown() {
         if (service) {
             service->Configure(settings, false, false);
             host->RequireRealFrameProcessing(false);
-            host->SetRealFrameCallback(nullptr);
+            if (host->GetHostVersion() >= 0x010500)
+                host->SetRealFrameWriter(nullptr);
+            else
+                host->SetRealFrameCallback(nullptr);
             service.reset();
         }
         host->SetStatus(Id, "", 0);

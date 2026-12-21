@@ -252,10 +252,12 @@ void Pipeline::ReadTimings(Slot &s) {
     s.timings.object->Unmap(0, &none);
     s.hasTimings = false;
 }
-void Pipeline::Process(const EamRealFrame &frame, const CompositionSettings &settings, const PictureSettings &picture) {
+void Pipeline::Process(const EamRealFrame &frame, const CompositionSettings &settings, const PictureSettings &picture,
+                       EamFrameWrite *write) {
     Mark(Stage::FrameSlot);
     if (!initialized_)
         throw std::runtime_error("NR pipeline is not initialized");
+    settings.Validate(); // Even comparison frames which need neither encode nor resolve.
     auto *ctx = static_cast<ID3D11DeviceContext *>(frame.context);
     ComPtr<ID3D11DeviceContext4> context;
     Check(ctx->QueryInterface(IID_PPV_ARGS(&context)), "Capture context shared fences");
@@ -306,9 +308,22 @@ void Pipeline::Process(const EamRealFrame &frame, const CompositionSettings &set
     sd.Format = td.Format;
     Check(device11_->CreateShaderResourceView(static_cast<ID3D11Texture2D *>(frame.original), &sd, &original),
           "View current original");
-    ComPtr<ID3D11UnorderedAccessView> target;
-    Check(device11_->CreateUnorderedAccessView(static_cast<ID3D11Texture2D *>(frame.output), nullptr, &target),
-          "View current handoff");
+    const bool composed = settings.reversible != 2 && settings.reversible != 4;
+    const bool identity = composed && settings.detail == 0 && settings.colour == 0;
+    const bool resolve = settings.apply && !identity;
+    // Legacy hosts provide a prefilled output. Writers can simply leave the
+    // original bound, including negative scRGB and the exact capture alpha.
+    const bool unchanged = !settings.apply || (write && identity && !picture.Active());
+    // An identity grade must sample the exact original, including SDR values
+    // before FP16 conversion. Use a separate destination for this case.
+    auto *history = write && resolve ? static_cast<ID3D11UnorderedAccessView *>(write->historyUav) : nullptr;
+    if (!unchanged && !history && handoff_.Get() != frame.output) {
+        auto *output = static_cast<ID3D11Texture2D *>(frame.output);
+        ComPtr<ID3D11UnorderedAccessView> view;
+        Check(device11_->CreateUnorderedAccessView(output, nullptr, &view), "View current handoff");
+        handoff_ = output;
+        handoffView_ = std::move(view);
+    }
     StateGuard guard(ctx);
     Copy(ctx, original.Get(), slot.input.uav.Get());
     const uint64_t transfer = ++transferValue_;
@@ -382,7 +397,8 @@ void Pipeline::Process(const EamRealFrame &frame, const CompositionSettings &set
     }
     finish.list->EndQuery(queries_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, query + 3);
     Mark(Stage::Compose);
-    composition_.Resolve(gpu_, finish, anchor, *result, slot.Original(), slot.output.texture, encoding_, settings);
+    if (resolve)
+        composition_.Resolve(gpu_, finish, anchor, *result, slot.Original(), slot.output.texture, encoding_, settings);
     slot.input.texture.Transition(finish.list.Get(), D3D12_RESOURCE_STATE_COMMON);
     slot.output.texture.Transition(finish.list.Get(), D3D12_RESOURCE_STATE_COMMON);
     finish.list->EndQuery(queries_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, query + 4);
@@ -392,23 +408,24 @@ void Pipeline::Process(const EamRealFrame &frame, const CompositionSettings &set
     // Only publish the D3D11 wait after the exact current output and its signal exist.
     Mark(Stage::Handoff);
     Check(context->Wait(complete11_.Get(), done), "Wait for enhanced current image");
-    // Comparison keeps the manager's exact original copy, including negative scRGB
-    // components that upstream composition deliberately clamps at its output.
-    if (settings.apply) {
-        // Replace modes intentionally discard the capture. With both composition
-        // controls at zero, avoid even an FP16 round trip before grading.
-        const bool composed = settings.reversible != 2 && settings.reversible != 4;
-        const bool identity = composed && settings.detail == 0 && settings.colour == 0;
+    if (!unchanged) {
+        auto *target = history ? history : handoffView_.Get();
         auto *source = identity ? original.Get() : slot.output.srv.Get();
-        auto *signedCapture = composed && !identity && encoding_ == Encoding::ScRgb ? original.Get() : nullptr;
-        if (!picture_.Apply(ctx, source, target.Get(), metrics_.width, metrics_.height,
+        // LSFG 3's destination aliases the original. For signed restoration
+        // read the untouched FP16 bridge instead, never the bound UAV.
+        auto *signedCapture = composed && !identity && encoding_ == Encoding::ScRgb
+                                  ? (history ? slot.input.srv.Get() : original.Get()) : nullptr;
+        if (!picture_.Apply(ctx, source, target, metrics_.width, metrics_.height,
                             encoding_, settings.whiteNits, picture, signedCapture))
-            Copy(ctx, source, target.Get(), signedCapture);
+            Copy(ctx, source, target, signedCapture);
     }
     Check(context->Signal(consumed11_.Get(), transfer), "Signal enhanced image consumed");
     slot.consumed = transfer;
     lastConsumed_ = transfer;
     ctx->Flush();
+    if (write)
+        write->destination = unchanged ? EamFrameDestination::Original
+                                       : history ? EamFrameDestination::History : EamFrameDestination::Output;
     previous_ = index;
     lastSequence_ = frame.sequence;
     lastComposition_ = settings;
