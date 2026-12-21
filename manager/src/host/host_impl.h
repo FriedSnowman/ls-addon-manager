@@ -39,11 +39,17 @@ public:
     void* CreateImage(const void* rgba, uint32_t width, uint32_t height, uint32_t pitch) override;
     void ReleaseImage(void* image) override;
     bool SetRealFrameCallback(EamRealFrameCallback, void* userData = nullptr) override;
+    bool SetRealFrameWriter(EamRealFrameWriter, void* userData = nullptr) override;
     EamFrameSupport GetRealFrameSupport() override;
     void RequireRealFrameProcessing(bool required) override;
     bool RealFrameRequired() const { return m_realRequired.load(std::memory_order_acquire); }
-    bool HasRealFrameCallback() const { return m_realCount.load(std::memory_order_acquire) != 0; }
-    bool InvokeRealFrame(const EamRealFrame&);
+    bool HasRealFrameCallback() const { return m_realKind.load() != RealKind::None; }
+    bool RealFrameActive() const {
+        const auto kind = m_realKind.load(std::memory_order_acquire);
+        return kind == RealKind::Legacy || (kind == RealKind::Writer && RealFrameRequired());
+    }
+    // True only when the manager should substitute or copy frame.output.
+    bool InvokeRealFrame(const EamRealFrame&, void* historyUav = nullptr);
 
     void SetStatus(const char* addonId, const char* text, int level) override;
     void PublishMetric(const char* addonId, const char* key, double value, const char* unit) override;
@@ -72,8 +78,12 @@ private:
 
     std::mutex m_dispatchMutex;
     std::mutex m_realMutex; // Required NR may wait; unrelated addon hooks remain accessible.
+    enum class RealKind { None, Legacy, Writer };
+    bool SetRealHook(EamRealFrameCallback, EamRealFrameWriter, void* user, void* module);
+    void ClearRealHook(); // m_realMutex held
     Hook<EamRealFrameCallback> m_realHook{};
-    std::atomic<size_t> m_realCount{0};
+    EamRealFrameWriter m_writer = nullptr;
+    std::atomic<RealKind> m_realKind{RealKind::None};
     std::atomic<bool> m_realRequired{false};
     std::atomic<void*> m_realModule{nullptr};
     std::vector<Hook<EamPreDispatchCallback>> m_preHooks;

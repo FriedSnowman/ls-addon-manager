@@ -24,9 +24,15 @@
 using Microsoft::WRL::ComPtr;
 namespace {
 bool NeuralFrame(const EamRealFrame&,void*);
+bool NeuralWrite(const EamRealFrame&,EamFrameWrite&,void*);
 struct ProbeHost:eam::HostImpl {
     bool neural=false;
     EamRealFrameCallback callback=nullptr;void* user=nullptr;
+    EamRealFrameWriter writer=nullptr;
+    bool SetRealFrameWriter(EamRealFrameWriter cb,void* data=nullptr) override {
+        if(!cb){const bool result=HostImpl::SetRealFrameWriter(nullptr);writer=nullptr;user=nullptr;return result;}
+        writer=cb;user=data;volatile bool installed=HostImpl::SetRealFrameWriter(NeuralWrite);return installed;
+    }
     bool SetRealFrameCallback(EamRealFrameCallback cb,void* data=nullptr) override {
         if(!neural)return HostImpl::SetRealFrameCallback(cb,data);
         if(!cb){const bool result=HostImpl::SetRealFrameCallback(nullptr);callback=nullptr;user=nullptr;return result;}
@@ -86,6 +92,10 @@ bool Identity(const EamRealFrame& f,void*) {
     return true;
 }
 bool NeuralFrame(const EamRealFrame& f,void*) {
+    EamFrameWrite write;
+    return NeuralWrite(f,write,nullptr);
+}
+bool NeuralWrite(const EamRealFrame& f,EamFrameWrite& write,void*) {
     if(lastEpoch!=f.epoch){
         lastEpoch=f.epoch;++epochCount;epochFrames=0;firstInterpolation=true;
         auto retained=neuralImages.extract(previousHistory);
@@ -98,13 +108,18 @@ bool NeuralFrame(const EamRealFrame& f,void*) {
     const auto before=verifyNeural?Pixels(ctx,original):std::vector<unsigned char>{};
     const double begin=pacing::Now();
     if(pacing::enabled&&pacing::start)pacing::captures.push_back(begin-pacing::start);
-    bool result=host.callback&&host.callback(f,host.user);if(result)++neuralAccepted;
+    bool result=host.writer?host.writer(f,write,host.user):host.callback&&host.callback(f,host.user);
+    if(result)++neuralAccepted;
     if(pacing::enabled && begin-pacing::start>3)pacing::callbacks.push_back(1000*(pacing::Now()-begin));
-    if(verifyNeural){const auto after=Pixels(ctx,original),enhanced=Pixels(ctx,output);
-        if(before.empty()||before!=after||(!result&&host.RealFrameRequired())){++failures;puts("NR required-frame provenance failure");}else ++checked;
+    if(verifyNeural){
+        const bool history=result&&write.historyUav&&write.destination==EamFrameDestination::History;
+        const bool separate=result&&write.destination==EamFrameDestination::Output;
+        const auto after=Pixels(ctx,original),enhanced=separate?Pixels(ctx,output):after;
+        if(before.empty()||enhanced.empty()||(!history&&before!=after)||(!result&&host.RealFrameRequired())){++failures;puts("NR required-frame provenance failure");}else ++checked;
         if(result&&enhanced!=before)++neuralEdited;
-        neuralImages[original]=result?enhanced:before;neuralImages[output]=result?enhanced:before;
-        expectedInput=result?output:original;
+        neuralImages[original]=result?enhanced:before;
+        if(separate)neuralImages[output]=enhanced;
+        expectedInput=separate?output:original;
     }
     return result;
 }
@@ -114,7 +129,7 @@ bool Pre(uint32_t x,uint32_t y,uint32_t z,void*) {
     eam::ShaderSha256 sha{};const bool known=eam::ReadShaderSha256(cs,sha);const unsigned id=known?shaderIds[sha]:0;
     const bool interpolate=id==256||id==404;
     const bool scaler=id==249||id==245||id==246;
-    if((markers||(host.neural&&host.callback&&verifyNeural))&&(id==255||id==401||interpolate||scaler)) {
+    if((markers||(host.neural&&(host.callback||host.writer)&&verifyNeural))&&(id==255||id==401||interpolate||scaler)) {
         for(unsigned i=0;i<(interpolate?2u:1u);++i) {
             ComPtr<ID3D11ShaderResourceView> view;ctx->CSGetShaderResources(i,1,&view);
             if(!view){++failures;continue;}
