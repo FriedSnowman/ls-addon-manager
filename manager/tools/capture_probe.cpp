@@ -45,6 +45,7 @@ struct ProbeHost:eam::HostImpl {
 } host;
 bool verifyNeural=true;
 unsigned neuralAccepted=0,neuralEdited=0;
+unsigned outputWrites=0,historyWrites=0,unchangedFrames=0;
 unsigned fg4Inputs=0,fg4HistoryChecks=0;
 ID3D11Resource* expectedInput=nullptr; // borrowed, compared only during this dispatch
 ComPtr<ID3D11Texture2D> resizedHistory;
@@ -109,7 +110,12 @@ bool NeuralWrite(const EamRealFrame& f,EamFrameWrite& write,void*) {
     const double begin=pacing::Now();
     if(pacing::enabled&&pacing::start)pacing::captures.push_back(begin-pacing::start);
     bool result=host.writer?host.writer(f,write,host.user):host.callback&&host.callback(f,host.user);
-    if(result)++neuralAccepted;
+    if(result) {
+        ++neuralAccepted;
+        if(write.destination==EamFrameDestination::History)++historyWrites;
+        else if(write.destination==EamFrameDestination::Output)++outputWrites;
+        else if(write.destination==EamFrameDestination::Original)++unchangedFrames;
+    }
     if(pacing::enabled && begin-pacing::start>3)pacing::callbacks.push_back(1000*(pacing::Now()-begin));
     if(verifyNeural){
         const bool history=result&&write.historyUav&&write.destination==EamFrameDestination::History;
@@ -333,6 +339,8 @@ int wmain(int argc,wchar_t** argv) {
         if(fg4Inputs!=realFrames||!fg4HistoryChecks)++failures;
     }
     pacing::Report();
+    if(host.neural)
+        printf("NR handoff output %u direct history %u unchanged %u\n",outputWrites,historyWrites,unchangedFrames);
     if(host.neural){const auto status=eam::Metrics::Instance().GetStatus("DLSSNR02",60);printf("NR status: %s\n",status.text.c_str());for(const auto& series:eam::Metrics::Instance().Snapshot(60))if(series.addon=="DLSSNR02")printf("NR metric %s %.4f %s\n",series.key.c_str(),series.last(),series.unit.c_str());printf("NR accepted %u edited %u\n",neuralAccepted,neuralEdited);}
     if(scalerAddon){const char* key=scalerId=="FSR3UPSC"?"fsr_ms":scalerId=="XESSUPSC"?"xess_ms":"dlss_ms";auto metric=eam::Metrics::Instance().Get(scalerId,key,60);printf("Upscaler %s samples=%zu last=%.4f status=%s\n",scalerId.c_str(),metric.samples.size(),metric.last(),eam::Metrics::Instance().GetStatus(scalerId,60).text.c_str());if(metric.samples.empty()||(nrStoppedAt>=0&&metric.samples.back().t<nrStoppedAt+1))++failures;}
     if(scalerOnly){const auto d=RealFrameHook::GetDiagnostics();printf("Standalone diagnostics: dispatches=%llu captures=%llu callback=%u\n",d.dispatches,d.captures,host.HasRealFrameCallback()?1u:0u);if(!d.dispatches||d.captures||host.HasRealFrameCallback())++failures;}
