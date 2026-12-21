@@ -1,4 +1,4 @@
-# Addon Manager for Lossless Scaling - REDUX
+# Lossless Scaling Addon Manager
 
 ![Build 1 manager UI preview with DLSS5 enabled](docs/images/build-1-manager.png)
 
@@ -80,69 +80,9 @@ Use **WGC** and a compatible NVIDIA GPU. Select **LSFG 4** (LS 3.3 only), **LSFG
 
 Newer user-provided NR model DLLs are accepted without a fixed hash restriction. **Model → Fast (B)** requests the smaller model in DLLs that include it. Models **310.8.0.0** and **310.9.16.0** have passed synthetic pipeline tests, including Original/Fast switching with 310.9.16.0. Tested DLL hashes, setup and model choices are in the [new addon guide](addons/NeuralRendering/README.md). Model initialization failures pause with an explicit error until retry or disable. SDR and linear scRGB are supported. Direct HDR10/PQ capture is unsupported. Captures supply no game depth, exposure, jitter or engine motion vectors. The addon uses constant placeholder depth.
 
-## Fork notice
-
-Fork of https://github.com/Echo-Storm/ls-addon-manager
-The original repo and GitHub were nuked, and then their Reddit got nuked as well. The code doesn't seem malicious at all, so maybe they just got fed up and retired? A real shame because it works EXTREMELY well.
-
----
----
-
-<p align="center"><img src="docs/images/banner.svg" alt="Addon Manager for Lossless Scaling" width="100%"></p>
-
-<p align="center"><b>Lossless Scaling, extended.</b><br>DLSS 5 Neural Rendering, DLSS, FSR and XeSS upscaling for games that never had them, and an addon manager that keeps it all in one window.</p>
-
-<p align="center"><img src="docs/images/addons.png" alt="The manager: the addons at the left, Neural Rendering's panel at the right, the machine's load in the header" width="100%"></p>
-
-**Addon Manager for Lossless Scaling** loads alongside [Lossless Scaling](https://store.steampowered.com/app/993090/Lossless_Scaling/) and gives it an addon system,
-with source for four addons that do what Lossless Scaling alone cannot:
-
-- ~~**DLSS 5 Neural Rendering** gives any game a new look, on every frame Lossless Scaling shows.~~ **DLSS Neural Rendering** now enhances real captures before LSFG, as described [above](#new-neural-rendering-dlssnr02).
-- The **DLSS**, **FSR** and **XeSS Upscalers** put a real temporal upscaler in place of Lossless Scaling's NIS scaler, so games that never had one get one.
-
-Around them, the manager installs and switches addons, shows the machine's load at a glance, explains what limits your frame rate, backs every setting up and
-supports manual installation. It is free and unofficial: not affiliated with the Lossless Scaling developers. The manager is MIT-licensed; the new Neural Rendering addon is GPL-3.0-only. Read the [disclaimer](DISCLAIMER.md) before installing.
-
-[Release workflow](.github/workflows/release.yml)
-&nbsp; **0.9.15 upstream baseline**, ~~on the way to 1.0 (roadmap)~~ &nbsp;·&nbsp; Lossless Scaling 3.3.0.0 and 3.2.2.0 &nbsp;·&nbsp; Windows 11 24H2 or newer, x64
-
-> [!TIP]
-> ~~**New in 0.9.15:** Neural Rendering in HDR without the neon orange and cyan in bright areas.~~ This was a fix for the retired NR compositor.
-> **0.9.14:** the upscalers in motion, a very big improvement: much less trailing and smearing while you walk and turn, no flicker at the
-> screen's own size with DLSS (the new **Auto** model), and all three now beat a plain stretch in a fast turn, for 3-4 ms a frame at 4K.
-> Everything else is in the [changelog](CHANGELOG.md).
-
-<p align="center"><img src="docs/images/shf-original.jpg" alt="Silent Hill f through Lossless Scaling, the original picture" width="100%"></p>
-<p align="center"><img src="docs/images/shf-neural-rendering.jpg" alt="The same scene with DLSS 5 Neural Rendering" width="100%"></p>
-<p align="center"><sub>Silent Hill f (Unreal Engine 5, HDR) through Lossless Scaling: the original above, DLSS 5 Neural Rendering below.</sub></p>
-
-> [!IMPORTANT]
-> **DLSS 5 Neural Rendering needs a file you provide yourself:** your own copy of `nvngx_dlssnr.dll`. It is **not included**, this project **never downloads it**,
-> and it does not say where to get it. ~~Put it next to `LosslessScaling.exe` (Setup and the addon's **Browse for the model file...** button can copy it there), then press **Test compatibility** in the addon's panel.~~
-> Select an existing model with **Browse** in the new addon panel. It checks compatibility automatically and does not copy the file. Everything else, the upscalers included, works without it.
-
-**Upstream tested with** World of Warcraft: Forever, Fallout: New Vegas (Tale of Two Wastelands), Silent Hill f (HDR) and Metro 2033 Redux, on an NVIDIA RTX GPU and
-Windows 11. These are historical upstream reports, not validation of the replacement NR addon; reports for this fork are welcome.
-
-## Contents
-
-- [New Neural Rendering](#new-neural-rendering-dlssnr02): architecture, changes, requirements and limits
-- [Install](#install)
-- [The addons](#the-addons): [Neural Rendering](#dlss-5-neural-rendering), [the upscalers](#the-upscalers-dlss-fsr-and-xess), [built-in features](#built-in-features)
-- [The manager](#the-manager) · [Hotkeys](#hotkeys) · [Updates](#updates) · [If something goes wrong](#if-something-goes-wrong)
-- [For developers](#for-developers): how it works, building, writing an addon · [Credits](#credits)
-
 ## Install
 
-1. ~~Build this checkout following LOCAL_BUILD.md. This produces the manager and Neural Rendering in a new `build/local-nr-<id>/package` folder, without a Setup executable or the optional upscalers.~~ Build the manager and new NR addon with the commands under [Building](#building).
-2. Close Lossless Scaling and open its folder (for Steam, for example `C:\Program Files (x86)\Steam\steamapps\common\Lossless Scaling`).
-3. **First time only:** rename its `Lossless.dll` to `Lossless_original.dll`. Keep it: the manager forwards to it. If the manager is already installed, keep the existing `Lossless_original.dll`.
-4. ~~Copy the generated package's contents into the Lossless Scaling folder, merging its `addons` folder with any existing one. The package contains no saved user configuration.~~ Copy `manager/build/Release/Lossless.dll` and the two `manager/manager-icon` files (`.ico` and `.png`) into the LS folder. Create `addons/DLSSNR02` there and copy `DLSSNR02.dll` and `NeuralRendering_nvngx.dll` from `addons/NeuralRendering/build/Release`. Add `addon.json`, `icon.svg`, `README.md`, `NOTICE.md`, `LICENSE` and the `licenses` directory from `addons/NeuralRendering`, plus the generated `build/NeuralRendering-source.zip`. Preserve existing settings and model files.
-5. Start Lossless Scaling. The manager opens by itself. On a new installation, Neural Rendering is enabled; ~~provide the model file described above and press **Test compatibility**~~ select your model with **Browse**, choose WGC and follow the [supported profile](#benefits-requirements-and-limits).
-
-**Updating:** build the new source, close Lossless Scaling, and copy the rebuilt files using the same layout, keeping `Lossless_original.dll` and your settings. The new manager ignores old NR plugin folders; its local installer also backs up their owned executables on upgrade.
-**After a Lossless Scaling update:** if it replaced the manager's `Lossless.dll`, move the stale `Lossless_original.dll` aside, rename the new `Lossless.dll` to `Lossless_original.dll`, and copy the manager's files in again.
-**Uninstalling:** close Lossless Scaling, delete the manager's `Lossless.dll`, and rename `Lossless_original.dll` back to `Lossless.dll`. Keep `addons` if you want to preserve its settings, or remove it too.
+Download: https://github.com/FriedSnowman/ls-addon-manager/releases/
 
 <details>
 <summary><b>Building your own Setup (optional)</b></summary>
@@ -182,33 +122,11 @@ To install its contents by hand, run `LSAddonManagerSetup.exe --extract files` i
 
 | | What it does | Needs | Starts |
 |---|---|---|---|
-| ~~**DLSS 5 Neural Rendering (DLSS5NR01)**~~ | ~~NVIDIA's neural rendering model on every frame Lossless Scaling shows: a new look for any game~~ | ~~NVIDIA RTX, your own model file~~ | retired |
 | **DLSS Neural Rendering (DLSSNR02)** | Enhances real captures before LSFG analyzes and interpolates them | Compatible NVIDIA GPU, WGC, your own supported model file | on |
 | **DLSS Upscaler** | NVIDIA DLSS in place of NIS: upscaling, or DLAA at the screen's own size | NVIDIA RTX | off |
 | **FSR Upscaler** | AMD FSR 3.1 or FSR 4 in the same place | any DirectX 12 card | off |
 | **XeSS Upscaler** | Intel XeSS in the same place | any card with Shader Model 6.4 | off |
 
-The recommended NR-only build includes only the manager and Neural Rendering. To include the optional upscalers, fetch their vendor dependencies and use the broader build and packaging route under [Building](#building).
-That package includes the runtimes needed by the upscalers it contains. Only one upscaler runs at a time; any of them works beside Neural Rendering.
-
-### DLSS 5 Neural Rendering
-
-**Historical DLSS5NR01 behavior.** The replacement is described [above](#new-neural-rendering-dlssnr02).
-
-~~Runs NVIDIA's DLSS 5 neural model on Lossless Scaling's frames and applies the latest available result to **real and generated frames**. Model evaluation runs on its own worker thread; synchronization can still involve short waits.~~
-
-- ~~**Frame generation on or off.** With it on, the model's result is carried onto the generated frames along the motion; with it off, the model takes the presented frames.~~
-- ~~**Its own motion measurement**, per pixel, so the picture holds together while the camera turns.~~
-- ~~**Looks:** saved sets of sliders, a look per game that follows the game in focus, and a hotkey to cycle them.~~
-- ~~**Keep the HUD untouched:** draw the areas the model must leave alone (action bars, chat, the minimap) on a snapshot of the game.~~
-- ~~**Picture controls:** intensity, fine detail, local contrast, skin detail, sharpening, tone, colour, shadows and highlights, film grain, temporal smoothing,   and a ghost guard where the motion cannot be trusted.~~
-- ~~**HDR games** (scRGB and HDR10), with only the model's change put back, so highlights keep their brightness.~~
-- ~~**Compare while you play:** before / after, a split view, and before / after pictures (see [Hotkeys](#hotkeys)).~~
-- ~~**Auto quality** keeps the model within a time budget; a **compatibility test** tries the model on your card before you play.~~
-
-Upstream measured about 5 to 9 ms a frame on an NVIDIA RTX GPU with a 1912x1080 model input (8.5 ms at 4K in World of Warcraft). ~~The retired addon's README has the details.~~ These timings do not describe the replacement.
-
-<p align="center"><img src="docs/images/hud-editor.png" alt="HUD areas drawn on a snapshot of World of Warcraft: Forever" width="100%"></p>
 
 ### The upscalers: DLSS, FSR and XeSS
 
@@ -304,12 +222,10 @@ clashes in your game, change it in the addon's *Compare and hotkeys* section.
 | Keys | What they do | Where |
 |------|--------------|-------|
 | Ctrl+Shift+F12 | Show or hide the manager | the manager |
-| Ctrl+Shift+F7 | Before / after: the original (or NIS) against ours | ~~every addon~~ standalone upscalers |
-| ~~Ctrl+Shift+F8~~ | ~~Split view: the original at the left, ours at the right~~ | ~~Neural Rendering~~ |
-| Ctrl+Shift+F2 / F3 | Sharpening down / up | ~~every addon~~ standalone upscalers |
-| Ctrl+Shift+F4 | Before / after pictures: two PNGs of the same moment, with and without the addon | ~~every addon~~ standalone upscalers |
-| ~~Ctrl+Shift+F10~~ | ~~The next saved look~~ | ~~Neural Rendering~~ |
-| Ctrl+Shift+F1 | Save the recording (the last few seconds, with *Recording* on in that addon: each addon has its own) | ~~every addon~~ standalone upscalers |
+| Ctrl+Shift+F7 | Before / after: the original (or NIS) against ours | standalone upscalers |
+| Ctrl+Shift+F2 / F3 | Sharpening down / up | standalone upscalers |
+| Ctrl+Shift+F4 | Before / after pictures: two PNGs of the same moment, with and without the addon | standalone upscalers |
+| Ctrl+Shift+F1 | Save the recording (the last few seconds, with *Recording* on in that addon: each addon has its own) | standalone upscalers |
 | Home | ReShade input passthrough on and off | the manager |
 
 ## Updates
@@ -328,14 +244,12 @@ When enabled, it checks the latest published release through GitHub's public API
 | The manager does not appear | It may be hidden: look under the ^ arrow by the clock, or press Ctrl+Shift+F12. If not, a Lossless Scaling update may have put its own `Lossless.dll` back: follow the repair steps under [Install](#install), or choose **Repair** in a locally built Setup. |
 | Setup says Lossless Scaling is running | Close it (also from its notification-area icon), then press **Check again**. |
 | Setup does not find your Lossless Scaling folder | Choose **Use a different folder...** and pick the folder that holds `LosslessScaling.exe`. Setup remembers it. |
-| SmartScreen or your antivirus objects to a file | The files are not signed. ~~If your antivirus removes `nr_selftest.exe`, only *Test compatibility* stops working.~~ That helper belonged to the retired addon. |
-| Neural Rendering says the model file is missing | It needs your own `nvngx_dlssnr.dll`: ~~use **Browse for the model file...**, then **Test compatibility**~~ select the supported model with **Browse**. Check the panel status; its default search location is beside `LosslessScaling.exe`. |
+| Neural Rendering says the model file is missing | It needs your own `nvngx_dlssnr.dll`: select the supported model with **Browse**. Check the panel status; its default search location is beside `LosslessScaling.exe`. |
 | An upscaler is on but the picture looks like NIS | Choose **NIS** as the Scaling Type in Lossless Scaling. The panel's status line says what the upscaler is doing. |
 | The DLSS Upscaler names a card that is not NVIDIA's | Lossless Scaling runs on that card. Set its **Preferred GPU** to your NVIDIA card, or use the FSR or XeSS Upscaler, which run on any card. |
 | FSR 4 looks wrong, costs too much or does not start | Set **FSR runtime** back to **FSR (AMD, shipped)** in the FSR Upscaler's panel, or choose **Shipped** in the Runtimes list. The bundled default is FSR 3.1.4. A chosen file that goes missing falls back to the shipped one by itself. |
 | An addon says its runtime "stopped responding" | Lossless Scaling carries on without the addon. Choose another runtime with **+** in the Runtimes list, restart Lossless Scaling, and send us the addon's log. |
 | An HDR game looks washed out, too dark or too bright | Set **Frame encoding** (the bottom of the Upscaling section) to HDR or SDR by hand, and tell us which it needed. |
-| ~~Neural Rendering turns bright areas neon orange or cyan in HDR~~ | ~~Fixed in 0.9.15: update.~~ Historical fix for the old compositor; the replacement uses OptiScaler composition with SDR/scRGB capture. |
 | Windowed mode does nothing | Restart Lossless Scaling after switching it on: its virtual display must exist before Lossless Scaling starts. |
 | Something looks wrong in a game | For a standalone upscaler, turn on *Recording*, reproduce the problem, press **Ctrl+Shift+F1**, and attach the `.lsrec` file (in `Videos\Lossless Scaling`). ~~Each addon has its own recorder.~~ For the replacement NR addon, include the manager log, capture mode and settings with your report. |
 | Anything else | See the [questions and answers](docs/faq.md). To report a bug, make a **diagnostics file** on the Settings tab. To uninstall, follow the steps under [Install](#install), or choose **Uninstall** in a locally built Setup. |
@@ -372,8 +286,6 @@ Nothing in Lossless Scaling is patched on disk, and removing the manager puts ev
 settings appear inline in the same look.
 
 The addons run model evaluation and upscaling on a Direct3D 12 device of their own, beside Lossless Scaling's Direct3D 11 one, sharing textures and fences.
-~~NVIDIA's, AMD's and Intel's evaluation code runs on worker threads. Synchronization includes GPU waits and bounded CPU waits; for example, Neural Rendering's bridge can wait up to 2 ms for an idle worker and 4 ms for a submission.~~
-~~Neural Rendering hooks the frame Lossless Scaling captures or presents and composes the result with Direct3D 11; the upscalers recognise its NIS pass and put their picture in its output.~~
 
 The standalone upscalers retain their NIS hook and worker-based evaluation. The new NR addon initializes/rebuilds on a worker, then submits the current capture's flow, model evaluation and OptiScaler composition before LSFG. GPU fences order D3D11 capture, D3D12 processing and D3D11 consumption; capture waits for initialization, free slots and the current scene summary without a frame deadline. See [Architecture](#architecture) above and the [real-frame API](manager/sdk/include/eam/real_frame.h).
 
@@ -398,7 +310,6 @@ For a **GitHub prerelease**, use an annotated tag such as `build-10-rc-1`. The i
 
 GitHub Actions builds run only when you push a `build-*` tag. The **release** workflow validates the tag, runs fast smoke tests, then compiles, packages and verifies the installer before publishing. You can retry a failed run from the Actions tab. Build numbers must be between 1 and 65535.
 
-~~For the manager and Neural Rendering only, follow the local build guide and run `tools/build_local_nr.ps1`.~~ That build script is retired.
 
 Build the manager and new NR addon, then create its corresponding source archive:
 
@@ -428,18 +339,9 @@ The standalone upscalers also need their vendors' SDKs and runtimes, which are n
 | `tools\fetch_fsr4.ps1` | FSR 4.1.1b, the OptiScaler team's build (pinned SHA-256; needs 7-Zip) | AMD's FidelityFX SDK licence |
 | `tools\fetch_xess_sdk.ps1` | Intel's XeSS SDK 3.0.2 (headers, `libxess.dll`; pinned SHA-256s, Intel's signature) | Intel Simplified Software License |
 
-~~The offline test host and its scenarios (`tools\run_hosttest_matrix.py`) exercise every addon path without Lossless Scaling or a game.~~ That matrix is retired. `tools/run_addon_tests.ps1 -Only nr -ModelPath '<path to nvngx_dlssnr.dll>'` runs the new flow, composition, model and pipeline tests on compatible NVIDIA hardware. The [tools README](tools/README.md) describes the current scripts.
+tools/run_addon_tests.ps1 -Only nr -ModelPath '<path to nvngx_dlssnr.dll>'` runs the new flow, composition, model and pipeline tests on compatible NVIDIA hardware. The [tools README](tools/README.md) describes the current scripts.
 
-### Writing an addon
-
-**Addons written for LosslessProxy load unchanged:** the interface began as LosslessProxy's and has only grown at the end. An addon with a settings panel
-should still be rebuilt against this SDK (`manager/sdk/include/eam`), since the manager pins its own Dear ImGui; if a panel faults anyway, the manager
-switches that panel off instead of going down with it.
-
-Start from the [sample addon](examples/SampleAddon), a small, tested addon with settings, a panel, a status line and a metric. Then read
-[docs/addon-authors.md](docs/addon-authors.md) for the exports, the host interface and the shared look, and [docs/api-compatibility.md](docs/api-compatibility.md)
-for what the 1.0 interface promises.
-
+### 
 ## Credits
 
 This project began as [LosslessProxy](https://github.com/FrankBarretta/LosslessProxy) by **FrankBarretta**, with thanks: its proxy `Lossless.dll` with addons,
@@ -449,5 +351,11 @@ The retired Neural Rendering addon began as **andreiday**'s DLSS 5 plugin for Lo
 The upscalers run NVIDIA DLSS, AMD FidelityFX Super Resolution (FSR 4 as built by the OptiScaler team, with thanks) and Intel XeSS; their motion measurement,
 stability and edge smoothing are this project's own. The full list, with licences, is in [NOTICE.md](NOTICE.md). NVIDIA, DLSS, AMD, FidelityFX, FSR, Intel and
 XeSS are trademarks of their owners; this project is not affiliated with or endorsed by them. Lossless Scaling belongs to its author; this project is unofficial.
+
+### Fork notice
+
+Fork of https://github.com/Echo-Storm/ls-addon-manager
+
+The original author is MIA.
 
 [Manager MIT licence](LICENSE) · [NR GPL-3.0 licence](addons/NeuralRendering/LICENSE) · [Changelog](CHANGELOG.md) · ~~Roadmap~~ · [Questions and answers](docs/faq.md)
