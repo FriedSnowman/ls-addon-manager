@@ -17,7 +17,7 @@ class Service {
     Service();
     ~Service();
     void Configure(const PipelineSettings &, bool enabled, bool rebuild);
-    bool Process(const EamRealFrame &);
+    bool Process(const EamRealFrame &, EamFrameWrite *write = nullptr);
     ServiceSnapshot Snapshot();
 
   private:

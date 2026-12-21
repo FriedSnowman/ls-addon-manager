@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Lower Neural Rendering latency.** NR 1.2.3 reuses the SDR input, skips native-size resampling, and overlaps scene detection with frame preparation. Supported GPUs write optical flow inputs directly. Manager API 1.5 skips the output prefill and lets NR write directly into private LSFG 3 history. API 1.4 remains supported.
+- Standalone upscalers now skip the one-time brightness readbacks unless you enable `EAM_UPSCALER_PROBE=1` for diagnostics.
 - Fixed a crash when Lossless Scaling exited or relaunched with Neural Rendering enabled. The manager now skips shutdown callbacks into addons that Windows may already have unloaded.
 
 ## Build 9 (2026-12-20)

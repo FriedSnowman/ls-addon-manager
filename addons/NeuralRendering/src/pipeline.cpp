@@ -152,19 +152,25 @@ void Pipeline::Initialize(ID3D11Device *device, unsigned w, unsigned h, Encoding
     for (auto &slot : slots_) {
         slot.input = Share(w, h);
         slot.output = Share(w, h);
-        slot.proxy = gpu_.Texture(w, h, DXGI_FORMAT_R16G16B16A16_FLOAT);
-        slot.keep = gpu_.Texture(w, h, DXGI_FORMAT_R16G16B16A16_FLOAT);
-        slot.working = gpu_.Texture(ww, wh, DXGI_FORMAT_R16G16B16A16_FLOAT);
+        // The SDR bridge already produced the exact nonnegative FP16 values
+        // written to both targets by the passthrough encoder.
+        if (encoding == Encoding::ScRgb) {
+            slot.proxy = gpu_.Texture(w, h, DXGI_FORMAT_R16G16B16A16_FLOAT);
+            slot.keep = gpu_.Texture(w, h, DXGI_FORMAT_R16G16B16A16_FLOAT);
+        }
+        if (ww != w || wh != h)
+            slot.working = gpu_.Texture(ww, wh, DXGI_FORMAT_R16G16B16A16_FLOAT);
         slot.model = gpu_.Texture(ww, wh, DXGI_FORMAT_R16G16B16A16_FLOAT);
         if (s.passes > 1)
             slot.modelScratch = gpu_.Texture(ww, wh, DXGI_FORMAT_R16G16B16A16_FLOAT);
         slot.motion = gpu_.Texture(ww, wh, DXGI_FORMAT_R16G16_FLOAT);
-        slot.summary = gpu_.Buffer(8, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-        slot.readback = gpu_.Buffer(8, D3D12_HEAP_TYPE_READBACK);
         slot.timings = gpu_.Buffer(40, D3D12_HEAP_TYPE_READBACK);
         slot.prepare.Initialize(gpu_.device.Get());
         slot.finish.Initialize(gpu_.device.Get());
     }
+    sceneCommands_.Initialize(gpu_.device.Get());
+    summary_ = gpu_.Buffer(8, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    readback_ = gpu_.Buffer(8, D3D12_HEAP_TYPE_READBACK);
     depth_ = gpu_.Texture(ww, wh, DXGI_FORMAT_R32_FLOAT);
     composition_.Initialize(gpu_.device.Get());
     scene_.Initialize(gpu_.device.Get(), g_scene_change, sizeof(g_scene_change));
@@ -247,10 +253,12 @@ void Pipeline::ReadTimings(Slot &s) {
     s.timings.object->Unmap(0, &none);
     s.hasTimings = false;
 }
-void Pipeline::Process(const EamRealFrame &frame, const CompositionSettings &settings, const PictureSettings &picture) {
+void Pipeline::Process(const EamRealFrame &frame, const CompositionSettings &settings, const PictureSettings &picture,
+                       EamFrameWrite *write) {
     Mark(Stage::FrameSlot);
     if (!initialized_)
         throw std::runtime_error("NR pipeline is not initialized");
+    settings.Validate(); // Even comparison frames which need neither encode nor resolve.
     auto *ctx = static_cast<ID3D11DeviceContext *>(frame.context);
     ComPtr<ID3D11DeviceContext4> context;
     Check(ctx->QueryInterface(IID_PPV_ARGS(&context)), "Capture context shared fences");
@@ -301,9 +309,22 @@ void Pipeline::Process(const EamRealFrame &frame, const CompositionSettings &set
     sd.Format = td.Format;
     Check(device11_->CreateShaderResourceView(static_cast<ID3D11Texture2D *>(frame.original), &sd, &original),
           "View current original");
-    ComPtr<ID3D11UnorderedAccessView> target;
-    Check(device11_->CreateUnorderedAccessView(static_cast<ID3D11Texture2D *>(frame.output), nullptr, &target),
-          "View current handoff");
+    const bool composed = settings.reversible != 2 && settings.reversible != 4;
+    const bool identity = composed && settings.detail == 0 && settings.colour == 0;
+    const bool resolve = settings.apply && !identity;
+    // Legacy hosts provide a prefilled output. Writers can simply leave the
+    // original bound, including negative scRGB and the exact capture alpha.
+    const bool unchanged = !settings.apply || (write && identity && !picture.Active());
+    // An identity grade must sample the exact original, including SDR values
+    // before FP16 conversion. Use a separate destination for this case.
+    auto *history = write && resolve ? static_cast<ID3D11UnorderedAccessView *>(write->historyUav) : nullptr;
+    if (!unchanged && !history && handoff_.Get() != frame.output) {
+        auto *output = static_cast<ID3D11Texture2D *>(frame.output);
+        ComPtr<ID3D11UnorderedAccessView> view;
+        Check(device11_->CreateUnorderedAccessView(output, nullptr, &view), "View current handoff");
+        handoff_ = output;
+        handoffView_ = std::move(view);
+    }
     StateGuard guard(ctx);
     Copy(ctx, original.Get(), slot.input.uav.Get());
     const uint64_t transfer = ++transferValue_;
@@ -311,39 +332,53 @@ void Pipeline::Process(const EamRealFrame &frame, const CompositionSettings &set
     ctx->Flush();
     Check(gpu_.queue->Wait(capture12_.Get(), transfer), "Wait for original capture");
     auto &prep = slot.prepare;
-    prep.Begin(gpu_.fence.Get());
+    auto &first = reset ? prep : sceneCommands_;
+    first.Begin(gpu_.fence.Get());
     const unsigned query = index * 5;
-    prep.list->EndQuery(queries_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, query);
-    composition_.Encode(gpu_, prep, slot.input.texture, slot.proxy, slot.keep, encoding_, settings);
-    slot.input.texture.Transition(prep.list.Get(), D3D12_RESOURCE_STATE_COMMON);
-    composition_.Downsample(gpu_, prep, slot.proxy, slot.working);
-    flow_.Prepare(gpu_, prep, slot.proxy, index);
+    first.list->EndQuery(queries_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, query);
+    if (encoding_ == Encoding::ScRgb)
+        composition_.Encode(gpu_, first, slot.input.texture, slot.proxy, slot.keep, encoding_, settings);
+    auto &proxy = slot.Proxy();
+    auto &anchor = slot.Anchor();
     if (!reset) {
-        slot.summary.Transition(prep.list.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        slots_[previous_].proxy.Transition(prep.list.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-        scene_.Dispatch(gpu_.device.Get(), prep, nullptr, 0, {&slot.proxy, &slots_[previous_].proxy}, {&slot.summary},
-                        1, 1);
-        slot.summary.Transition(prep.list.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
-        prep.list->CopyBufferRegion(slot.readback.object.Get(), 0, slot.summary.object.Get(), 0, 8);
+        // Signal the eight-byte decision as soon as it exists. Packing and
+        // resampling can run while the CPU wakes up and checks for a cut.
+        auto *list = first.list.Get();
+        auto &previous = slots_[previous_];
+        proxy.Transition(list, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        previous.Proxy().Transition(list, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        summary_.Transition(list, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        scene_.Dispatch(gpu_.device.Get(), first, nullptr, 0, {&proxy, &previous.Proxy()}, {&summary_}, 1, 1);
+        previous.input.texture.Transition(list, D3D12_RESOURCE_STATE_COMMON);
+        slot.input.texture.Transition(list, D3D12_RESOURCE_STATE_COMMON);
+        summary_.Transition(list, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        list->CopyBufferRegion(readback_.object.Get(), 0, summary_.object.Get(), 0, 8);
+        gpu_.Submit(first);
+        prep.Begin(gpu_.fence.Get());
     }
+    if (slot.working.object)
+        composition_.Downsample(gpu_, prep, proxy, anchor);
+    flow_.Prepare(gpu_, prep, proxy, index);
+    // Shared resources can decay to COMMON between submissions.
+    slot.input.texture.Transition(prep.list.Get(), D3D12_RESOURCE_STATE_COMMON);
     prep.list->EndQuery(queries_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, query + 1);
     const uint64_t ready = gpu_.Submit(prep);
     metrics_.summaryWaitMs = 0;
     if (!reset) {
         const auto start = std::chrono::steady_clock::now();
         Mark(Stage::Summary);
-        const bool complete = gpu_.Wait(ready, INFINITE);
+        const bool complete = gpu_.Wait(sceneCommands_.completion, INFINITE);
         metrics_.summaryWaitMs =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
         if (!complete)
             throw std::runtime_error("GPU failed while waiting for the current scene summary");
         void *pointer = nullptr;
         D3D12_RANGE range{0, 8};
-        Check(slot.readback.object->Map(0, &range, &pointer), "Read scene summary");
+        Check(readback_.object->Map(0, &range, &pointer), "Read scene summary");
         const auto *values = static_cast<const unsigned *>(pointer);
         float histogram = values[0] / 1000000.f, delta = values[1] / 1000000.f;
         D3D12_RANGE none{0, 0};
-        slot.readback.object->Unmap(0, &none);
+        readback_.object->Unmap(0, &none);
         metrics_.sceneDistance = histogram;
         reset = (histogram > .32f && delta > .18f) || delta > .5f;
         if (reset)
@@ -356,7 +391,7 @@ void Pipeline::Process(const EamRealFrame &frame, const CompositionSettings &set
     flow_.Convert(gpu_, finish, slot.motion, reset);
     finish.list->EndQuery(queries_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, query + 2);
     Mark(Stage::Model);
-    model_.Evaluate(finish, slot.working, depth_, slot.motion, slot.model, reset);
+    model_.Evaluate(finish, anchor, depth_, slot.motion, slot.model, reset);
     Resource *result = &slot.model;
     for (size_t pass = 0; pass < extraModels_.size(); ++pass) {
         Resource *next = result == &slot.model ? &slot.modelScratch : &slot.model;
@@ -370,7 +405,9 @@ void Pipeline::Process(const EamRealFrame &frame, const CompositionSettings &set
     }
     finish.list->EndQuery(queries_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, query + 3);
     Mark(Stage::Compose);
-    composition_.Resolve(gpu_, finish, slot.working, *result, slot.keep, slot.output.texture, encoding_, settings);
+    if (resolve)
+        composition_.Resolve(gpu_, finish, anchor, *result, slot.Original(), slot.output.texture, encoding_, settings);
+    slot.input.texture.Transition(finish.list.Get(), D3D12_RESOURCE_STATE_COMMON);
     slot.output.texture.Transition(finish.list.Get(), D3D12_RESOURCE_STATE_COMMON);
     finish.list->EndQuery(queries_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, query + 4);
     finish.list->ResolveQueryData(queries_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, query, 5, slot.timings.object.Get(), 0);
@@ -379,23 +416,24 @@ void Pipeline::Process(const EamRealFrame &frame, const CompositionSettings &set
     // Only publish the D3D11 wait after the exact current output and its signal exist.
     Mark(Stage::Handoff);
     Check(context->Wait(complete11_.Get(), done), "Wait for enhanced current image");
-    // Comparison keeps the manager's exact original copy, including negative scRGB
-    // components that upstream composition deliberately clamps at its output.
-    if (settings.apply) {
-        // Replace modes intentionally discard the capture. With both composition
-        // controls at zero, avoid even an FP16 round trip before grading.
-        const bool composed = settings.reversible != 2 && settings.reversible != 4;
-        const bool identity = composed && settings.detail == 0 && settings.colour == 0;
+    if (!unchanged) {
+        auto *target = history ? history : handoffView_.Get();
         auto *source = identity ? original.Get() : slot.output.srv.Get();
-        auto *signedCapture = composed && !identity && encoding_ == Encoding::ScRgb ? original.Get() : nullptr;
-        if (!picture_.Apply(ctx, source, target.Get(), metrics_.width, metrics_.height,
+        // LSFG 3's destination aliases the original. For signed restoration
+        // read the untouched FP16 bridge instead, never the bound UAV.
+        auto *signedCapture = composed && !identity && encoding_ == Encoding::ScRgb
+                                  ? (history ? slot.input.srv.Get() : original.Get()) : nullptr;
+        if (!picture_.Apply(ctx, source, target, metrics_.width, metrics_.height,
                             encoding_, settings.whiteNits, picture, signedCapture))
-            Copy(ctx, source, target.Get(), signedCapture);
+            Copy(ctx, source, target, signedCapture);
     }
     Check(context->Signal(consumed11_.Get(), transfer), "Signal enhanced image consumed");
     slot.consumed = transfer;
     lastConsumed_ = transfer;
     ctx->Flush();
+    if (write)
+        write->destination = unchanged ? EamFrameDestination::Original
+                                       : history ? EamFrameDestination::History : EamFrameDestination::Output;
     previous_ = index;
     lastSequence_ = frame.sequence;
     lastComposition_ = settings;

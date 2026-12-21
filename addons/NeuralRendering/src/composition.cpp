@@ -7,12 +7,15 @@ namespace neural {
 void Composition::Initialize(ID3D12Device *device) {
     kernel_.Initialize(device, g_optiscaler, sizeof(g_optiscaler));
 }
+void CompositionSettings::Validate() const {
+    if (!std::isfinite(whiteNits) || whiteNits <= 0 || !std::isfinite(detail) ||
+        !std::isfinite(colour) || !std::isfinite(maxRatio) || maxRatio < 1 ||
+        reversible > 4 || reconstruction > 1)
+        throw std::runtime_error("Invalid composition settings");
+}
 CompositionConstants Composition::Constants(uint32_t w, uint32_t h, Encoding encoding,
                                             const CompositionSettings &settings) const {
-    if (!std::isfinite(settings.whiteNits) || settings.whiteNits <= 0 || !std::isfinite(settings.detail) ||
-        !std::isfinite(settings.colour) || !std::isfinite(settings.maxRatio) || settings.maxRatio < 1 ||
-        settings.reversible > 4 || settings.reconstruction > 1)
-        throw std::runtime_error("Invalid composition settings");
+    settings.Validate();
     CompositionConstants c;
     c.width = w;
     c.height = h;

@@ -36,7 +36,7 @@ int wmain(int argc, wchar_t **argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
     auto usage = [] {
         puts("usage: neural_pipelinetest <model DLL> [--debug] [--picture | --picture-strong] "
-             "[--preset 0|1|2|3] [--passes 1..10] "
+             "[--preset 0|1|2|3] [--passes 1..10] [--writer 3|4] "
              "[--capture-output file | --verify-output file]");
         return 2;
     };
@@ -47,10 +47,15 @@ int wmain(int argc, wchar_t **argv) {
     bool pictureStrong = false;
     unsigned preset = 0;
     unsigned passes = 1;
+    unsigned writer = 0;
     std::filesystem::path capturePath, verifyPath;
     for (int i = 2; i < argc; ++i) {
         if (!wcscmp(argv[i], L"--debug")) {
             enableDebug = true;
+        } else if (!wcscmp(argv[i], L"--writer") && i + 1 < argc) {
+            const auto value = argv[++i];
+            if ((value[0] != L'3' && value[0] != L'4') || value[1]) return usage();
+            writer = value[0] - L'0';
         } else if (!wcscmp(argv[i], L"--picture")) {
             pictureMode = true;
         } else if (!wcscmp(argv[i], L"--picture-strong")) {
@@ -135,6 +140,9 @@ int wmain(int argc, wchar_t **argv) {
             ComPtr<ID3D11Texture2D> original, output;
             Check(device->CreateTexture2D(&d, nullptr, &original), "Create original");
             Check(device->CreateTexture2D(&d, nullptr, &output), "Create output");
+            ComPtr<ID3D11UnorderedAccessView> history;
+            if (writer == 3)
+                Check(device->CreateUnorderedAccessView(original.Get(), nullptr, &history), "View LSFG 3 history");
             PipelineSettings settings;
             settings.modelPath = std::filesystem::absolute(argv[1]).wstring();
             settings.forwarderPath = (folder / L"NeuralRendering_nvngx.dll").wstring();
@@ -193,7 +201,8 @@ int wmain(int argc, wchar_t **argv) {
                                 bytes[i + ch] = static_cast<unsigned char>(colour[ch] * 255 + .5f);
                     }
                 context->UpdateSubresource(original.Get(), 0, nullptr, bytes.data(), w * bpp, 0);
-                context->CopyResource(output.Get(), original.Get());
+                if (!writer)
+                    context->CopyResource(output.Get(), original.Get());
                 EamRealFrame f;
                 f.context = context.Get();
                 f.original = original.Get();
@@ -209,9 +218,14 @@ int wmain(int argc, wchar_t **argv) {
                     picture.enabled = frame % 2 != 0;
                     picture.exposure = picture.enabled ? 0.f : 1.f;
                 }
-                pipeline->Process(f, settings.composition, picture);
+                EamFrameWrite write{history.Get()};
+                pipeline->Process(f, settings.composition, picture, writer ? &write : nullptr);
+                if (writer && write.destination != (!settings.composition.apply ? EamFrameDestination::Original
+                           : writer == 3 ? EamFrameDestination::History : EamFrameDestination::Output))
+                    throw std::runtime_error("Wrong writer destination");
                 accepted++;
-                const auto out = Read(device.Get(), context.Get(), output.Get());
+                const auto out = Read(device.Get(), context.Get(),
+                                      write.destination == EamFrameDestination::Output ? output.Get() : original.Get());
                 if (captured.is_open()) {
                     captured.write(reinterpret_cast<const char *>(out.data()), out.size());
                     if (!captured) throw std::runtime_error("Cannot write output capture");
@@ -224,8 +238,8 @@ int wmain(int argc, wchar_t **argv) {
                         throw std::runtime_error("Output differs from the pre-change reference");
                     }
                 }
-                const auto unchanged = Read(device.Get(), context.Get(), original.Get());
-                if (unchanged != bytes)
+                if (write.destination != EamFrameDestination::History &&
+                    Read(device.Get(), context.Get(), original.Get()) != bytes)
                     throw std::runtime_error("Original capture was modified");
                 if (((scenario == 0 && !pictureMode) || !settings.composition.apply) && out != bytes)
                     throw std::runtime_error("Apply-off/intensity-zero identity failed");
@@ -245,6 +259,8 @@ int wmain(int argc, wchar_t **argv) {
             if (accepted != 18 || m.accepted != 18 || m.cuts < 1 || m.resets < 3 || (scenario > 0 && edits < 10))
                 throw std::runtime_error("Pipeline coverage requirements failed");
             if (scenario == 1) {
+                // The remaining tests simulate the legacy host and expect an untouched input.
+                context->UpdateSubresource(original.Get(), 0, nullptr, bytes.data(), w * bpp, 0);
                 // Exercise both scene-summary and full-slot waits. Delays beyond the old
                 // deadline must still process every frame, with the model result applied.
                 ComPtr<ID3D11Device5> d5;

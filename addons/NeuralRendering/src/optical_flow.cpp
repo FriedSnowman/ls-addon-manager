@@ -2,6 +2,7 @@
 // D3D12 fence protocol informed by video2dlssnr (MIT); see licenses and manifest.
 #include "optical_flow.h"
 #include "flow_convert.h"
+#include "flow_direct.h"
 #include "flow_pack.h"
 #include <algorithm>
 
@@ -61,7 +62,8 @@ void OpticalFlow::Register(Gpu &gpu, Resource &texture, NvOFGPUBufferHandle &han
     if (!handle)
         throw std::runtime_error("NVOFA returned an empty resource handle");
 }
-void OpticalFlow::Initialize(Gpu &gpu, uint32_t w, uint32_t h, uint32_t grid, NV_OF_PERF_LEVEL quality) {
+void OpticalFlow::Initialize(Gpu &gpu, uint32_t w, uint32_t h, uint32_t grid, NV_OF_PERF_LEVEL quality,
+                             InputPath path, bool diagnosticCost) {
     if (session_)
         throw std::runtime_error("Optical flow session is already initialized");
     gpu_ = &gpu;
@@ -85,23 +87,24 @@ void OpticalFlow::Initialize(Gpu &gpu, uint32_t w, uint32_t h, uint32_t grid, NV
     if (w < Caps(NV_OF_CAPS_WIDTH_MIN)[0] || w > Caps(NV_OF_CAPS_WIDTH_MAX)[0] || h < Caps(NV_OF_CAPS_HEIGHT_MIN)[0] ||
         h > Caps(NV_OF_CAPS_HEIGHT_MAX)[0])
         throw std::runtime_error("Optical flow resolution is outside driver capabilities");
-    auto inputFormats = Formats(NV_OF_BUFFER_USAGE_INPUT), outputFormats = Formats(NV_OF_BUFFER_USAGE_OUTPUT),
-         costFormats = Formats(NV_OF_BUFFER_USAGE_COST);
+    auto inputFormats = Formats(NV_OF_BUFFER_USAGE_INPUT), outputFormats = Formats(NV_OF_BUFFER_USAGE_OUTPUT);
     auto has = [](const auto &list, DXGI_FORMAT f) { return std::find(list.begin(), list.end(), f) != list.end(); };
     if (!has(inputFormats, DXGI_FORMAT_B8G8R8A8_UNORM) || !has(outputFormats, DXGI_FORMAT_R16G16_SINT))
         throw std::runtime_error("Required optical flow formats are unsupported");
-    const DXGI_FORMAT costFormat = has(costFormats, DXGI_FORMAT_R32_UINT)  ? DXGI_FORMAT_R32_UINT
-                                   : has(costFormats, DXGI_FORMAT_R8_UINT) ? DXGI_FORMAT_R8_UINT
-                                                                           : DXGI_FORMAT_UNKNOWN;
-    if (costFormat == DXGI_FORMAT_UNKNOWN)
-        throw std::runtime_error("No supported optical flow confidence format");
+    DXGI_FORMAT costFormat = DXGI_FORMAT_UNKNOWN;
+    if (diagnosticCost) {
+        const auto formats = Formats(NV_OF_BUFFER_USAGE_COST);
+        if (has(formats, DXGI_FORMAT_R8_UINT)) costFormat = DXGI_FORMAT_R8_UINT;
+        else if (has(formats, DXGI_FORMAT_R32_UINT)) costFormat = DXGI_FORMAT_R32_UINT;
+        else throw std::runtime_error("No supported optical flow confidence format");
+    }
     NV_OF_INIT_PARAMS p{};
     p.width = w;
     p.height = h;
     p.outGridSize = static_cast<NV_OF_OUTPUT_VECTOR_GRID_SIZE>(grid);
     p.mode = NV_OF_MODE_OPTICALFLOW;
     p.perfLevel = quality;
-    p.enableOutputCost = NV_OF_TRUE;
+    p.enableOutputCost = diagnosticCost ? NV_OF_TRUE : NV_OF_FALSE;
     p.predDirection = NV_OF_PRED_DIRECTION_FORWARD;
     p.inputBufferFormat = NV_OF_BUFFER_FORMAT_ABGR8;
     OfCheck(api_.nvOFInit(session_, &p), "Initialize optical flow");
@@ -111,35 +114,59 @@ void OpticalFlow::Initialize(Gpu &gpu, uint32_t w, uint32_t h, uint32_t grid, NV
     rowPitch_ = (w * 4 + 255) & ~255u;
     Check(gpu.device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&readyFence_)), "Create optical flow fence");
     lastQueueFence_ = gpu.fence;
-    for (uint32_t i = 0; i < kSlots; ++i) {
-        inputs_[i] = gpu.Texture(w, h, DXGI_FORMAT_B8G8R8A8_UNORM, D3D12_RESOURCE_FLAG_NONE);
-        packed_[i] =
-            gpu.Buffer(uint64_t(rowPitch_) * h, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-        Register(gpu, inputs_[i], inputHandles_[i]);
+    D3D12_FEATURE_DATA_FORMAT_SUPPORT bgra{DXGI_FORMAT_B8G8R8A8_UNORM};
+    direct_ = path == InputPath::Auto &&
+              SUCCEEDED(gpu.device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &bgra, sizeof(bgra))) &&
+              (bgra.Support2 & D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE);
+    try {
+        if (direct_)
+            packKernel_.Initialize(gpu.device.Get(), g_flow_direct, sizeof(g_flow_direct));
+        else
+            packKernel_.Initialize(gpu.device.Get(), g_flow_pack, sizeof(g_flow_pack));
+        for (uint32_t i = 0; i < kSlots; ++i) {
+            inputs_[i] = gpu.Texture(w, h, bgra.Format, direct_ ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
+                                                               : D3D12_RESOURCE_FLAG_NONE);
+            if (!direct_)
+                packed_[i] = gpu.Buffer(uint64_t(rowPitch_) * h, D3D12_HEAP_TYPE_DEFAULT,
+                                        D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+            Register(gpu, inputs_[i], inputHandles_[i]);
+        }
+    } catch (const std::runtime_error &) {
+        // A driver may support BGRA stores but reject registration of a UAV
+        // surface. Drain all prior registrations before retrying exactly once.
+        if (!direct_ || FAILED(gpu.device->GetDeviceRemovedReason()) || !Shutdown())
+            throw;
+        Initialize(gpu, w, h, grid, quality, InputPath::Staged, diagnosticCost);
+        return;
     }
     flow_ = gpu.Texture((w + grid - 1) / grid, (h + grid - 1) / grid, DXGI_FORMAT_R16G16_SINT);
-    cost_ = gpu.Texture(flow_.width, flow_.height, costFormat);
     Register(gpu, flow_, flowHandle_);
-    Register(gpu, cost_, costHandle_);
+    if (diagnosticCost) {
+        cost_ = gpu.Texture(flow_.width, flow_.height, costFormat);
+        Register(gpu, cost_, costHandle_);
+    }
     Check(gpu.queue->Wait(readyFence_.Get(), progress_), "Wait for NVOFA registration");
     lastQueueValue_ = gpu.Signal();
-    packKernel_.Initialize(gpu.device.Get(), g_flow_pack, sizeof(g_flow_pack));
     convertKernel_.Initialize(gpu.device.Get(), g_flow_convert, sizeof(g_flow_convert));
 }
 void OpticalFlow::Prepare(Gpu &gpu, Recording &rec, Resource &original, uint32_t slot) {
     if (slot >= kSlots)
         throw std::runtime_error("Invalid optical flow slot");
-    auto &packed = packed_[slot];
     auto &input = inputs_[slot];
+    auto &target = direct_ ? input : packed_[slot];
     original.Transition(rec.list.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-    packed.Transition(rec.list.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    target.Transition(rec.list.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     const uint32_t c[] = {width_, height_, rowPitch_, 0};
-    packKernel_.Dispatch(gpu.device.Get(), rec, c, sizeof(c), {&original}, {&packed}, (width_ + 7) / 8,
+    packKernel_.Dispatch(gpu.device.Get(), rec, c, sizeof(c), {&original}, {&target}, (width_ + 7) / 8,
                          (height_ + 7) / 8);
-    packed.Transition(rec.list.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
+    if (direct_) {
+        input.Transition(rec.list.Get(), D3D12_RESOURCE_STATE_COMMON);
+        return;
+    }
+    target.Transition(rec.list.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
     input.Transition(rec.list.Get(), D3D12_RESOURCE_STATE_COPY_DEST);
     D3D12_TEXTURE_COPY_LOCATION src{};
-    src.pResource = packed.object.Get();
+    src.pResource = target.object.Get();
     src.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
     src.PlacedFootprint.Footprint = {DXGI_FORMAT_B8G8R8A8_UNORM, width_, height_, 1, rowPitch_};
     D3D12_TEXTURE_COPY_LOCATION dst{};
@@ -215,6 +242,8 @@ bool OpticalFlow::Shutdown(DWORD timeout) {
     cost_ = {};
     api_.nvOFDestroy(session_);
     session_ = nullptr;
+    progress_ = lastQueueValue_ = 0;
+    hintsReady_ = false;
     return true;
 }
 OpticalFlow::~OpticalFlow() {

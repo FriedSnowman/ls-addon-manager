@@ -93,4 +93,9 @@ struct IHost {
     // Unsupported capture profiles and failed callbacks pause capture until the owner
     // explicitly releases the requirement. Clear this before removing the callback.
     virtual void RequireRealFrameProcessing(bool required) = 0;
+
+    // API 1.5. Same exclusive owner and retirement rules as SetRealFrameCallback.
+    // A writer runs only while required. Disabling it retains ownership without
+    // doing capture work. Check GetHostVersion before calling this appended slot.
+    virtual bool SetRealFrameWriter(EamRealFrameWriter, void* = nullptr) { return false; }
 };

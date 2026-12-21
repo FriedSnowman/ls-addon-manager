@@ -53,7 +53,7 @@ ServiceSnapshot Service::Snapshot() {
     snapshot.stageSeconds = p ? double(GetTickCount64() - (p >> 8)) / 1000 : 0;
     return snapshot;
 }
-bool Service::Process(const EamRealFrame &frame) {
+bool Service::Process(const EamRealFrame &frame, EamFrameWrite *write) {
     std::unique_lock<std::mutex> lock(mutex_);
     while (enabled_ && !stopping_) {
         if (poisoned_ || (failed_ && desired_.revision == revision_)) {
@@ -104,7 +104,7 @@ bool Service::Process(const EamRealFrame &frame) {
         lock.unlock();
         std::string error;
         try {
-            pipeline->Process(frame, composition, picture);
+            pipeline->Process(frame, composition, picture, write);
         } catch (const std::exception &e) {
             error = e.what();
         }

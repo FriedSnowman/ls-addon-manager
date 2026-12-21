@@ -132,7 +132,10 @@ bool ScalerLink::Init(ID3D11Device* dev, ID3D11DeviceContext* ctx, SrEngine* eng
     m_log = std::move(log); m_engine = engine; m_ctx = ctx; m_frame = 0; for (auto& h : m_holds) h = 0; m_described = false; m_loggedPartial = false;
     m_count = Counters(); m_lastShown = 0;
     if (m_engine) m_engine->ResetTracking();   // the frames are numbered from 1 again
-    m_atPresent = m_copiedAtPresent = 0; m_probeState = 0; m_pendingReset = false;
+    m_atPresent = m_copiedAtPresent = 0; m_pendingReset = false;
+    // Two full-size GPU readbacks are only useful when diagnosing a black picture.
+    wchar_t probe[2]{};
+    m_probeState = GetEnvironmentVariableW(L"EAM_UPSCALER_PROBE", probe, 2) == 1 && probe[0] == L'1' ? 0 : 2;
     if (FAILED(dev->QueryInterface(IID_PPV_ARGS(&m_dev))) || FAILED(ctx->QueryInterface(IID_PPV_ARGS(&m_ctx4)))) {
         Log("%s upscaler: Lossless Scaling's device has no shared fences (D3D11.4 is needed)", kUpscalerName); Shutdown(); return false;
     }
@@ -348,9 +351,11 @@ bool ScalerLink::Upscale(const NisPass& pass, ID3D11Resource* flow, uint32_t flo
         ++m_count.skipped;
     }
     // The newest picture the engine has finished (never one it is writing: those are the kIn at most after it, in other textures).
-    m_step = "the probe";
     const uint64_t newest = m_done.d3d11->GetCompletedValue();
-    Probe(newest, room);
+    if (m_probeState != 2) {
+        m_step = "the probe";
+        Probe(newest, room);
+    }
     if ((m_count.passes % 3000) == 0)
         Log("%s upscaler: %llu passes (%llu within %.0f ms of the one before), %llu frames not handed over (the engine had %d already), %llu pictures "
             "shown twice (%llu of them close), waited on the GPU for the next picture %llu times (%llu close)", kUpscalerName, (unsigned long long)m_count.passes,
@@ -452,41 +457,42 @@ void ScalerLink::PresentCopy(IDXGISwapChain* sc) {
 // Once per link, a while in: the average brightness (0-255) and the share of pure black pixels of the frame DLSS was given and the picture it
 // made, read back without waiting (the copies are mapped only once the GPU has finished them).
 void ScalerLink::Probe(uint64_t shown, bool inFresh) {
-    if (m_probeState == 2 || !shown || m_holds[shown % kOut] != shown) return;
+    if (!shown || m_holds[shown % kOut] != shown) return;
+    const char* names[2] = { "frame given to the upscaler", "picture the upscaler made" };
     auto bytes8 = [](DXGI_FORMAT f) { return f == DXGI_FORMAT_R8G8B8A8_UNORM || f == DXGI_FORMAT_B8G8R8A8_UNORM || f == DXGI_FORMAT_B8G8R8X8_UNORM; };
     if (m_probeState == 0) {
         if (m_frame < 120 || !inFresh) return;
         const Shared* src[2] = { &m_in[m_frame % kIn], &m_out[shown % kOut] };
         for (int i = 0; i < 2; ++i) {
             D3D11_TEXTURE2D_DESC d{}; src[i]->d3d11->GetDesc(&d);
+            if (!bytes8(d.Format)) { Log("%s upscaler: probe: the %s is format %d (not read)", kUpscalerName, names[i], (int)d.Format); continue; }
             d.Usage = D3D11_USAGE_STAGING; d.BindFlags = 0; d.MiscFlags = 0; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
             if (FAILED(m_dev->CreateTexture2D(&d, nullptr, &m_probe[i]))) { SafeRelease(m_probe[0]); SafeRelease(m_probe[1]); m_probeState = 2; return; }
             m_ctx->CopyResource(m_probe[i], src[i]->d3d11);
         }
-        m_probeState = 1;
+        m_probeState = m_probe[0] || m_probe[1] ? 1 : 2;
         return;
     }
-    const char* names[2] = { "frame given to the upscaler", "picture the upscaler made" };
-    D3D11_MAPPED_SUBRESOURCE maps[2] = {};
     for (int i = 0; i < 2; ++i) {
-        if (m_ctx->Map(m_probe[i], 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &maps[i]) != S_OK) { if (i) m_ctx->Unmap(m_probe[0], 0); return; }   // not finished yet
-    }
-    for (int i = 0; i < 2; ++i) {
+        if (!m_probe[i]) continue;
+        D3D11_MAPPED_SUBRESOURCE map{};
+        const HRESULT result = m_ctx->Map(m_probe[i], 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &map);
+        if (result == DXGI_ERROR_WAS_STILL_DRAWING) return;
+        if (FAILED(result)) { SafeRelease(m_probe[i]); continue; }
         D3D11_TEXTURE2D_DESC d{}; m_probe[i]->GetDesc(&d);
-        if (!bytes8(d.Format)) { Log("%s upscaler: probe: the %s is format %d (not read)", kUpscalerName, names[i], (int)d.Format); continue; }
         double sum = 0; uint64_t n = 0, black = 0;
         for (uint32_t y = 0; y < d.Height; y += 16) {
-            const uint8_t* row = static_cast<const uint8_t*>(maps[i].pData) + static_cast<size_t>(y) * maps[i].RowPitch;
+            const uint8_t* row = static_cast<const uint8_t*>(map.pData) + static_cast<size_t>(y) * map.RowPitch;
             for (uint32_t x = 0; x < d.Width; x += 16) {
                 const uint8_t* px = row + x * 4;
                 const int v = px[0] + px[1] + px[2];
                 sum += v / 3.0; ++n; if (v == 0) ++black;
             }
         }
+        m_ctx->Unmap(m_probe[i], 0);
+        SafeRelease(m_probe[i]);
         Log("%s upscaler: probe: the %s (%ux%u) averages %.1f of 255, %.1f%% of it pure black", kUpscalerName, names[i], d.Width, d.Height, n ? sum / n : 0.0, n ? 100.0 * black / n : 0.0);
     }
-    for (int i = 0; i < 2; ++i) m_ctx->Unmap(m_probe[i], 0);
-    SafeRelease(m_probe[0]); SafeRelease(m_probe[1]);
     m_probeState = 2;
 }
 

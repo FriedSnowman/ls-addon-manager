@@ -26,6 +26,7 @@
 #include "eam/version.h"
 #include "imgui.h"
 #include <windows.h>
+#include <wrl/client.h>
 #include <d3d11_4.h>
 #include <d3dcompiler.h>
 #include <cstddef>
@@ -721,6 +722,55 @@ static void TestScalingGate() {
     }
 }
 
+static void TestRealFrameWriter(HostImpl& h, ID3D11Device* dev, ID3D11DeviceContext* ctx) {
+    using Microsoft::WRL::ComPtr;
+    D3D11_TEXTURE2D_DESC d{};
+    d.Width = d.Height = d.MipLevels = d.ArraySize = d.SampleDesc.Count = 1;
+    d.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    d.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
+    unsigned pixel = 0xff123456;
+    D3D11_SUBRESOURCE_DATA data{&pixel, sizeof(pixel), 0};
+    ComPtr<ID3D11Texture2D> src, dst, staging;
+    ComPtr<ID3D11UnorderedAccessView> history;
+    Check("create writer test textures", SUCCEEDED(dev->CreateTexture2D(&d, &data, &src)) &&
+          SUCCEEDED(dev->CreateTexture2D(&d, nullptr, &dst)) &&
+          SUCCEEDED(dev->CreateUnorderedAccessView(src.Get(), nullptr, &history)));
+    d.Usage = D3D11_USAGE_STAGING; d.BindFlags = 0; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    Check("create writer readback", SUCCEEDED(dev->CreateTexture2D(&d, nullptr, &staging)));
+    if (!history || !staging) return;
+    auto read = [&] {
+        ctx->CopyResource(staging.Get(), dst.Get());
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        if (FAILED(ctx->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped))) return 0u;
+        const auto value = *static_cast<unsigned*>(mapped.pData);
+        ctx->Unmap(staging.Get(), 0);
+        return value;
+    };
+    EamRealFrame frame;
+    frame.context = ctx; frame.original = src.Get(); frame.output = dst.Get();
+    frame.width = frame.height = 1;
+    h.SetRealFrameCallback([](const EamRealFrame&, void*) { return true; });
+    Check("legacy transform gets original mip zero", h.InvokeRealFrame(frame) && read() == pixel);
+    unsigned sentinel = 0x11223344;
+    ctx->UpdateSubresource(dst.Get(), 0, nullptr, &sentinel, sizeof(sentinel), 0);
+    EamFrameDestination choice = EamFrameDestination::Original;
+    h.SetRealFrameWriter([](const EamRealFrame&, EamFrameWrite& write, void* p) {
+        write.destination = *static_cast<EamFrameDestination*>(p);
+        if (write.historyUav) *static_cast<EamFrameDestination*>(p) = EamFrameDestination::Output;
+        return true;
+    }, &choice);
+    Check("disabled writer retains ownership without work", h.HasRealFrameCallback() && !h.RealFrameActive());
+    h.RequireRealFrameProcessing(true);
+    Check("unchanged success skips prefill and substitution", h.RealFrameActive() && !h.InvokeRealFrame(frame) && read() == sentinel);
+    choice = EamFrameDestination::History;
+    Check("finished private history needs no copy-back", !h.InvokeRealFrame(frame, history.Get()) &&
+          choice == EamFrameDestination::Output && read() == sentinel);
+    Check("full writer hands off its own output", h.InvokeRealFrame(frame));
+    h.RequireRealFrameProcessing(false);
+    h.SetRealFrameWriter(nullptr);
+    Check("writer unregisters cleanly", !h.HasRealFrameCallback());
+}
+
 // ---- the dispatch hook, on real D3D11 devices
 
 struct DispatchSeen { int pre = 0, post = 0; ID3D11DeviceContext* ctx = nullptr; void* shader = nullptr; bool skip = false; };
@@ -742,6 +792,7 @@ static void TestDispatchHook() {
     D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &other, nullptr, &otherCtx);
     D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &second, nullptr, &secondCtx);
     if (!ctx || !otherCtx || !secondCtx) { Check("WARP devices for the test", false); return; }
+    TestRealFrameWriter(h, dev, ctx);
     ID3DBlob* code = nullptr; ID3D11ComputeShader* cs = nullptr;
     D3D11Hook::Attach(dev, ctx);
     const char src[] = "RWTexture2D<float> o : register(u0); [numthreads(1,1,1)] void main(uint3 i : SV_DispatchThreadID) { }";

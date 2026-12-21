@@ -97,6 +97,7 @@ struct FakeHost : IHost {
     void* CreateImage(const void*, uint32_t, uint32_t, uint32_t) override { return nullptr; }
     void ReleaseImage(void*) override {}
     bool SetRealFrameCallback(EamRealFrameCallback,void*) override { return true; }
+    bool SetRealFrameWriter(EamRealFrameWriter,void*) override { return true; }
     EamFrameSupport GetRealFrameSupport() override { return EamFrameSupport::Waiting; }
     void RequireRealFrameProcessing(bool) override {}
     void SetStatus(const char*, const char*, int) override {}

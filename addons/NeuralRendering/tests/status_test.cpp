@@ -19,6 +19,7 @@ struct Host : IHost {
     int level=0;
     std::atomic<unsigned> reports{0};
     EamRealFrameCallback callback=nullptr;void* user=nullptr;
+    EamRealFrameWriter writer=nullptr;
     uint32_t api=0x010400;bool conflict=false;
     void Log(EamLogLevel,const char*) override {}
     const char* GetConfig(const char*,const char*,const char* d) override{return d;}
@@ -42,6 +43,7 @@ struct Host : IHost {
     bool SetRealFrameCallback(EamRealFrameCallback f,void* u) override{std::lock_guard<std::mutex> lock(callbackMutex);if(conflict&&f)return false;callback=f;user=u;return true;}
     EamFrameSupport GetRealFrameSupport() override{return support;}
     void RequireRealFrameProcessing(bool) override {}
+    bool SetRealFrameWriter(EamRealFrameWriter f,void* u) override{std::lock_guard<std::mutex> lock(callbackMutex);if(conflict&&f)return false;writer=f;user=u;return true;}
     bool Has(const char* text,int severity) {std::lock_guard<std::mutex> lock(statusMutex);return status.find(text)!=std::string::npos&&level==severity;}
 };
 int main() {
@@ -95,6 +97,11 @@ int main() {
     check("shutdown releases blocked callback",!pending.get());
     const auto stopped=host.reports.load();Sleep(550);
     check("no reporter survives shutdown",host.reports.load()==stopped);
+    host.api=0x010500;
+    init(&host,context,reinterpret_cast<void*>(alloc),reinterpret_cast<void*>(free),data);
+    check("API 1.5 chooses only the full writer",host.writer&&!host.callback);
+    shutdown();
+    check("full writer detached",!host.writer);
     host.api=0x010300;
     init(&host,context,reinterpret_cast<void*>(alloc),reinterpret_cast<void*>(free),data);
     check("API mismatch remains visible",until([&]{return host.Has("Manager API 1.4",3);}));shutdown();

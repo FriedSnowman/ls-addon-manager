@@ -46,10 +46,15 @@ float P95(std::vector<float> v) {
     std::nth_element(v.begin(), i, v.end());
     return *i;
 }
-bool Run(Gpu &gpu, uint32_t w, uint32_t h, uint32_t tw, uint32_t th, uint32_t grid) {
+bool Run(Gpu &gpu, uint32_t w, uint32_t h, uint32_t tw, uint32_t th, uint32_t grid,
+         bool staged = false, std::vector<uint8_t> *reference = nullptr) {
     printf("Initialize flow %ux%u grid %u\n", w, h, grid);
     OpticalFlow flow;
-    flow.Initialize(gpu, w, h, grid);
+    flow.Initialize(gpu, w, h, grid, NV_OF_PERF_LEVEL_MEDIUM,
+                    staged ? OpticalFlow::InputPath::Staged : OpticalFlow::InputPath::Auto, staged);
+    printf("Input: %s, cost format: %u\n", flow.DirectInput() ? "direct" : "staged", flow.Cost().format);
+    if ((staged && flow.DirectInput()) || bool(flow.Cost().object) != staged)
+        throw std::runtime_error("Unexpected flow input or cost allocation");
     Recording prepare, finish, transfer;
     prepare.Initialize(gpu.device.Get());
     finish.Initialize(gpu.device.Get());
@@ -98,7 +103,13 @@ bool Run(Gpu &gpu, uint32_t w, uint32_t h, uint32_t tw, uint32_t th, uint32_t gr
         passed &= ok;
         printf("%s %ux%u grid%u -> %ux%u step%u%s: expected %.3f %.3f median %.3f %.3f EPE %.4f p95 %.4f %.3fms\n",
                ok ? "PASS" : "FAIL", w, h, grid, tw, th, f, s.reset ? " reset" : "", ex, ey, mx, my, err, p95, ms);
-        if (f == 1) {
+        if (reference) {
+            if (!staged)
+                reference->insert(reference->end(), bytes.begin(), bytes.end());
+            else if (!std::equal(bytes.begin(), bytes.end(), reference->begin() + f * bytes.size()))
+                throw std::runtime_error("Motion differs from the production path");
+        }
+        if (f == 1 && staged) {
             const unsigned bpp = flow.Cost().format == DXGI_FORMAT_R32_UINT ? 4 : 1;
             const auto cost = test::Read(gpu, transfer, flow.Cost(), bpp);
             uint64_t sum = 0;
@@ -144,7 +155,9 @@ int main() {
         ok = Run(gpu, 640, 360, 640, 360, 4) && ok;
         ok = Run(gpu, 640, 360, 640, 360, 2) && ok;
         ok = Run(gpu, 640, 360, 640, 360, 1) && ok;
-        ok = Run(gpu, 641, 359, 321, 179, 2) && ok;
+        std::vector<uint8_t> reference;
+        ok = Run(gpu, 641, 359, 321, 179, 2, false, &reference) && ok;
+        ok = Run(gpu, 641, 359, 321, 179, 2, true, &reference) && ok;
         ok = Run(gpu, 1024, 576, 768, 256, 1) && ok;
         ok = Run(gpu, 1920, 1080, 1280, 720, 4) && ok;
         bool rejected = false;

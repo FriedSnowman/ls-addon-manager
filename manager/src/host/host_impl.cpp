@@ -50,8 +50,9 @@ bool CallPost(EamPostDispatchCallback cb, uint32_t x, uint32_t y, uint32_t z, vo
     __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
-bool CallReal(EamRealFrameCallback cb, const EamRealFrame& frame, void* owner, bool* applied) {
-    __try { *applied = cb(frame, owner); return true; }
+bool CallReal(EamRealFrameCallback cb, EamRealFrameWriter writer, const EamRealFrame& frame,
+              EamFrameWrite& write, void* owner, bool* applied) {
+    __try { *applied = writer ? writer(frame, write, owner) : cb(frame, owner); return true; }
     __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
@@ -154,15 +155,28 @@ void HostImpl::InvokePostDispatch(uint32_t x, uint32_t y, uint32_t z) {
 }
 
 bool HostImpl::SetRealFrameCallback(EamRealFrameCallback cb, void* user) {
-    void* module = ModuleAt(_ReturnAddress());
+    return SetRealHook(cb, nullptr, user, ModuleAt(_ReturnAddress()));
+}
+bool HostImpl::SetRealFrameWriter(EamRealFrameWriter writer, void* user) {
+    return SetRealHook(nullptr, writer, user, ModuleAt(_ReturnAddress()));
+}
+void HostImpl::ClearRealHook() {
+    m_realHook = {};
+    m_writer = nullptr;
+    m_realRequired.store(false, std::memory_order_release);
+    m_realKind.store(RealKind::None, std::memory_order_release);
+    m_realModule.store(nullptr, std::memory_order_release);
+}
+bool HostImpl::SetRealHook(EamRealFrameCallback cb, EamRealFrameWriter writer, void* user, void* module) {
     const auto owner = m_realModule.load(std::memory_order_acquire);
     if (owner && owner != module) return false;
     std::lock_guard<std::mutex> lock(m_realMutex);
-    if (m_realHook.callback && m_realHook.module != module) return false;
-    m_realHook = {cb, user, cb ? module : nullptr};
-    m_realModule.store(cb ? module : nullptr, std::memory_order_release);
-    if (!cb) m_realRequired.store(false, std::memory_order_release);
-    m_realCount.store(cb ? 1 : 0, std::memory_order_release);
+    if (HasRealFrameCallback() && m_realHook.module != module) return false;
+    if (!cb && !writer) { ClearRealHook(); return true; }
+    m_realHook = {cb, user, module};
+    m_writer = writer;
+    m_realModule.store(module, std::memory_order_release);
+    m_realKind.store(writer ? RealKind::Writer : RealKind::Legacy, std::memory_order_release);
     return true;
 }
 EamFrameSupport HostImpl::GetRealFrameSupport() { return RealFrameHook::Support(); }
@@ -172,20 +186,30 @@ void HostImpl::RequireRealFrameProcessing(bool required) {
     if (m_realModule.load(std::memory_order_acquire) == ModuleAt(_ReturnAddress()))
         m_realRequired.store(required, std::memory_order_release);
 }
-bool HostImpl::InvokeRealFrame(const EamRealFrame& frame) {
+bool HostImpl::InvokeRealFrame(const EamRealFrame& frame, void* historyUav) {
     std::lock_guard<std::mutex> lock(m_realMutex);
-    if (!m_realHook.callback) return false;
+    if (!RealFrameActive()) return false;
+    // Select the contract under the registration lock. An addon may have been
+    // replaced since the dispatch hook first checked for an active transform.
+    if (!m_writer && frame.context) {
+        auto* ctx = static_cast<ID3D11DeviceContext*>(frame.context);
+        ctx->CopySubresourceRegion(static_cast<ID3D11Texture2D*>(frame.output), 0, 0, 0, 0,
+                                   static_cast<ID3D11Texture2D*>(frame.original), 0, nullptr);
+    }
+    EamFrameWrite write{historyUav};
     bool applied = false;
-    if (!CallReal(m_realHook.callback, frame, m_realHook.owner, &applied)) {
+    if (!CallReal(m_realHook.callback, m_writer, frame, write, m_realHook.owner, &applied)) {
         RealFrameHook::CallbackFailed();
         LOG_ERROR("Host", "Real-frame transform faulted; required processing is paused until disabled");
         while (RealFrameRequired()) Sleep(25);
-        m_realHook = {}; m_realModule.store(nullptr); m_realCount.store(0, std::memory_order_release);
+        ClearRealHook();
         return false;
     }
+    if (write.destination != EamFrameDestination::Output && write.destination != EamFrameDestination::Original &&
+        !(historyUav && write.destination == EamFrameDestination::History)) applied = false;
     if (!applied && RealFrameRequired()) RealFrameHook::CallbackFailed();
     while (!applied && RealFrameRequired()) Sleep(25);
-    return applied;
+    return applied && write.destination == EamFrameDestination::Output;
 }
 
 // ---- live status and metrics
@@ -212,8 +236,9 @@ size_t HostImpl::ForgetCode(uintptr_t begin, uintptr_t end) {
     const auto module = reinterpret_cast<uintptr_t>(m_realModule.load(std::memory_order_acquire));
     if (module >= begin && module < end) {
         std::lock_guard<std::mutex> lock(m_realMutex);
-        if (inside(m_realHook)) {
-            m_realHook = {}; m_realModule.store(nullptr); m_realRequired.store(false); m_realCount.store(0);
+        const auto writer = reinterpret_cast<uintptr_t>(m_writer);
+        if (inside(m_realHook) || (writer >= begin && writer < end)) {
+            ClearRealHook();
             ++removed;
         }
     }
@@ -222,7 +247,7 @@ size_t HostImpl::ForgetCode(uintptr_t begin, uintptr_t end) {
 
 size_t HostImpl::DispatchHookCount() {
     std::lock_guard<std::mutex> lock(m_dispatchMutex);
-    return m_preHooks.size() + m_postHooks.size() + m_realCount.load();
+    return m_preHooks.size() + m_postHooks.size() + HasRealFrameCallback();
 }
 
 } // namespace eam

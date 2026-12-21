@@ -40,7 +40,8 @@ ComPtr<ID3D11Texture2D> Texture(ID3D11View* view) {
     ComPtr<ID3D11Resource> resource;ComPtr<ID3D11Texture2D> texture;
     if(view){view->GetResource(&resource);resource.As(&texture);}return texture;
 }
-bool Transform(eam::HostImpl* host, ID3D11DeviceContext* ctx, ID3D11Texture2D* original, uint64_t config) {
+bool Transform(eam::HostImpl* host, ID3D11DeviceContext* ctx, ID3D11Texture2D* original, uint64_t config,
+               ID3D11UnorderedAccessView* history = nullptr) {
     D3D11_TEXTURE2D_DESC d{};original->GetDesc(&d);
     { std::lock_guard<std::mutex> lock(diagnosticMutex); diagnostic.width=d.Width;diagnostic.height=d.Height;diagnostic.format=d.Format;diagnostic.captureError.clear(); }
     const bool hdr = ((config>>24)&1)!=0;
@@ -69,14 +70,12 @@ bool Transform(eam::HostImpl* host, ID3D11DeviceContext* ctx, ID3D11Texture2D* o
             return false;
         }
     }
-    // Only mip zero is consumed, including on WGC textures with a mip chain.
-    ctx->CopySubresourceRegion(state.transformed.Get(),0,0,0,0,original,0,nullptr);
     EamRealFrame frame{};frame.context=ctx;frame.original=original;frame.output=state.transformed.Get();
     frame.width=d.Width;frame.height=d.Height;frame.encoding=sdr?EamFrameEncoding::Sdr709:EamFrameEncoding::ScRgb;
     frame.sequence=++serial;frame.epoch=state.epoch;
     support=EamFrameSupport::Ready;
     ++captures; lastCapture=GetTickCount64();
-    return host->InvokeRealFrame(frame);
+    return host->InvokeRealFrame(frame, history);
 }
 }
 eam::ScalingGate& Gate() { return gate; }
@@ -145,7 +144,7 @@ void Before(eam::HostImpl* host,ID3D11DeviceContext* ctx,UINT x,UINT y,UINT z) {
     // Dispatch observation is also used by standalone upscalers. Only the
     // transform itself depends on an NR callback being registered.
     ++dispatches;lastDispatch=GetTickCount64();
-    if(!host->HasRealFrameCallback())return;
+    if(!host->RealFrameActive())return;
     uint64_t config=0;
     for (;;) {
         config=settings.load();
@@ -213,7 +212,14 @@ void After(eam::HostImpl* host,ID3D11DeviceContext* ctx,UINT,UINT,UINT,bool exec
     const uint64_t config=state.candidateSettings;
     ComPtr<ID3D11UnorderedAccessView> uav;ctx->CSGetUnorderedAccessViews(0,1,&uav);
     ID3D11UnorderedAccessView* empty=nullptr;ctx->CSSetUnorderedAccessViews(0,1,&empty,nullptr);
-    if(Transform(host,ctx,state.candidate.Get(),config))ctx->CopyResource(state.candidate.Get(),state.transformed.Get());
+    // Only the private capture history is writable. The original WGC input
+    // to this pass must never be offered as a destination.
+    D3D11_UNORDERED_ACCESS_VIEW_DESC desc{};
+    if (uav) uav->GetDesc(&desc);
+    const bool writable = desc.ViewDimension == D3D11_UAV_DIMENSION_TEXTURE2D && !desc.Texture2D.MipSlice &&
+                          Texture(uav.Get()) == state.candidate;
+    if (Transform(host, ctx, state.candidate.Get(), config, writable ? uav.Get() : nullptr))
+        ctx->CopySubresourceRegion(state.candidate.Get(), 0, 0, 0, 0, state.transformed.Get(), 0, nullptr);
     auto* restore=uav.Get();ctx->CSSetUnorderedAccessViews(0,1,&restore,nullptr);state.candidate.Reset();
 }
 void Shutdown(){SettingsChanging();}
