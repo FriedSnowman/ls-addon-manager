@@ -164,12 +164,13 @@ void Pipeline::Initialize(ID3D11Device *device, unsigned w, unsigned h, Encoding
         if (s.passes > 1)
             slot.modelScratch = gpu_.Texture(ww, wh, DXGI_FORMAT_R16G16B16A16_FLOAT);
         slot.motion = gpu_.Texture(ww, wh, DXGI_FORMAT_R16G16_FLOAT);
-        slot.summary = gpu_.Buffer(8, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-        slot.readback = gpu_.Buffer(8, D3D12_HEAP_TYPE_READBACK);
         slot.timings = gpu_.Buffer(40, D3D12_HEAP_TYPE_READBACK);
         slot.prepare.Initialize(gpu_.device.Get());
         slot.finish.Initialize(gpu_.device.Get());
     }
+    sceneCommands_.Initialize(gpu_.device.Get());
+    summary_ = gpu_.Buffer(8, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    readback_ = gpu_.Buffer(8, D3D12_HEAP_TYPE_READBACK);
     depth_ = gpu_.Texture(ww, wh, DXGI_FORMAT_R32_FLOAT);
     composition_.Initialize(gpu_.device.Get());
     scene_.Initialize(gpu_.device.Get(), g_scene_change, sizeof(g_scene_change));
@@ -331,27 +332,34 @@ void Pipeline::Process(const EamRealFrame &frame, const CompositionSettings &set
     ctx->Flush();
     Check(gpu_.queue->Wait(capture12_.Get(), transfer), "Wait for original capture");
     auto &prep = slot.prepare;
-    prep.Begin(gpu_.fence.Get());
+    auto &first = reset ? prep : sceneCommands_;
+    first.Begin(gpu_.fence.Get());
     const unsigned query = index * 5;
-    prep.list->EndQuery(queries_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, query);
+    first.list->EndQuery(queries_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, query);
     if (encoding_ == Encoding::ScRgb)
-        composition_.Encode(gpu_, prep, slot.input.texture, slot.proxy, slot.keep, encoding_, settings);
+        composition_.Encode(gpu_, first, slot.input.texture, slot.proxy, slot.keep, encoding_, settings);
     auto &proxy = slot.Proxy();
     auto &anchor = slot.Anchor();
+    if (!reset) {
+        // Signal the eight-byte decision as soon as it exists. Packing and
+        // resampling can run while the CPU wakes up and checks for a cut.
+        auto *list = first.list.Get();
+        auto &previous = slots_[previous_];
+        proxy.Transition(list, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        previous.Proxy().Transition(list, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        summary_.Transition(list, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        scene_.Dispatch(gpu_.device.Get(), first, nullptr, 0, {&proxy, &previous.Proxy()}, {&summary_}, 1, 1);
+        previous.input.texture.Transition(list, D3D12_RESOURCE_STATE_COMMON);
+        slot.input.texture.Transition(list, D3D12_RESOURCE_STATE_COMMON);
+        summary_.Transition(list, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        list->CopyBufferRegion(readback_.object.Get(), 0, summary_.object.Get(), 0, 8);
+        gpu_.Submit(first);
+        prep.Begin(gpu_.fence.Get());
+    }
     if (slot.working.object)
         composition_.Downsample(gpu_, prep, proxy, anchor);
     flow_.Prepare(gpu_, prep, proxy, index);
-    if (!reset) {
-        slot.summary.Transition(prep.list.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        auto &previous = slots_[previous_];
-        previous.Proxy().Transition(prep.list.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-        scene_.Dispatch(gpu_.device.Get(), prep, nullptr, 0, {&proxy, &previous.Proxy()}, {&slot.summary}, 1, 1);
-        previous.input.texture.Transition(prep.list.Get(), D3D12_RESOURCE_STATE_COMMON);
-        slot.summary.Transition(prep.list.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
-        prep.list->CopyBufferRegion(slot.readback.object.Get(), 0, slot.summary.object.Get(), 0, 8);
-    }
-    // Shared resources can decay to COMMON between submissions. Return them
-    // explicitly, including the previous input used by the scene comparison.
+    // Shared resources can decay to COMMON between submissions.
     slot.input.texture.Transition(prep.list.Get(), D3D12_RESOURCE_STATE_COMMON);
     prep.list->EndQuery(queries_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, query + 1);
     const uint64_t ready = gpu_.Submit(prep);
@@ -359,18 +367,18 @@ void Pipeline::Process(const EamRealFrame &frame, const CompositionSettings &set
     if (!reset) {
         const auto start = std::chrono::steady_clock::now();
         Mark(Stage::Summary);
-        const bool complete = gpu_.Wait(ready, INFINITE);
+        const bool complete = gpu_.Wait(sceneCommands_.completion, INFINITE);
         metrics_.summaryWaitMs =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
         if (!complete)
             throw std::runtime_error("GPU failed while waiting for the current scene summary");
         void *pointer = nullptr;
         D3D12_RANGE range{0, 8};
-        Check(slot.readback.object->Map(0, &range, &pointer), "Read scene summary");
+        Check(readback_.object->Map(0, &range, &pointer), "Read scene summary");
         const auto *values = static_cast<const unsigned *>(pointer);
         float histogram = values[0] / 1000000.f, delta = values[1] / 1000000.f;
         D3D12_RANGE none{0, 0};
-        slot.readback.object->Unmap(0, &none);
+        readback_.object->Unmap(0, &none);
         metrics_.sceneDistance = histogram;
         reset = (histogram > .32f && delta > .18f) || delta > .5f;
         if (reset)

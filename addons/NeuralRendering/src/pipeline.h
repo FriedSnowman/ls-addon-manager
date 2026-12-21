@@ -56,7 +56,7 @@ class Pipeline {
     };
     struct Slot {
         Shared input, output;
-        Resource proxy, keep, working, model, motion, summary, readback, timings;
+        Resource proxy, keep, working, model, motion, timings;
         Resource modelScratch;
         // Keep a single resource state tracker even when several inputs are identical.
         Resource &Proxy() { return proxy.object ? proxy : input.texture; }
@@ -76,6 +76,9 @@ class Pipeline {
     ComPtr<ID3D12QueryHeap> queries_;
     uint64_t frequency_ = 0, transferValue_ = 0, lastConsumed_ = 0;
     std::array<Slot, 3> slots_;
+    // The capture thread consumes every summary before processing the next frame.
+    Recording sceneCommands_;
+    Resource summary_, readback_;
     Resource depth_;
     Kernel scene_, guides_;
     Composition composition_;
