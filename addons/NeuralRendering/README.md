@@ -8,7 +8,7 @@ It never enhances generated frames or reuses an earlier neural edit. AMD NR is a
 
 ## Setup and supported profile
 
-Install the matching manager (API 1.4) and this addon together. After a Steam update, use **Repair** in the updated installer. Enable NR in the manager and select **WGC** in Lossless Scaling. With frame generation off, choose Scaling Off or NIS. Select your user-provided `nvngx_dlssnr.dll` in the addon panel. The default location is beside `LosslessScaling.exe`. The model is never bundled or downloaded.
+Install the matching manager (API 1.5) and this addon together for the fastest handoff. API 1.4 still works with the legacy callback. After a Steam update, use **Repair** in the updated installer. Enable NR in the manager and select **WGC** in Lossless Scaling. With frame generation off, choose Scaling Off or NIS. Select your user-provided `nvngx_dlssnr.dll` in the addon panel. The default location is beside `LosslessScaling.exe`. The model is never bundled or downloaded.
 
 | Lossless Scaling | Frame generation | Original DLL SHA-256 |
 |---|---|---|
@@ -157,17 +157,41 @@ Capture fps measures callback arrival, not game FPS or displayed/generated FPS. 
 
 `neural_statustest` loads the actual addon with a fake host and no GPU/model. It covers unsupported profiles, status refresh without Settings/capture completion, a blocked first-frame failure, old manager APIs, ownership conflicts, and reporter shutdown. Manager GUI tests cover reason ordering, capture observations and multiple-GPU attribution; offscreen previews cover DXGI, runtime mismatch and running states.
 
-Three slots retain images, allocators, descriptors and fences until both APIs finish using them. Initialization and retirement run on a worker. Every capture waits for a free slot and the consuming LSFG work waits on the exact current enhanced image. GPU or VRAM contention reduces throughput and can stall the image; it never selects an original or an older neural edit. There is one processing policy, with no overload mode or automatic quality reduction. Capture also waits for initialization and reconfiguration.
+### Capture latency
+
+Three slots retain images, allocators, descriptors and fences until both APIs finish using them. Initialization and retirement run on a worker. Capture waits for initialization, reconfiguration and a free slot. LSFG waits for the current image even under load. NR never substitutes a stale frame or automatically reduces quality.
+
+NR 1.2.3 reuses the shared FP16 capture for SDR and skips resampling at native resolution for both SDR and scRGB. Optical flow still sees the full capture. On devices supporting typed BGRA8 writes and registration, the pack shader writes the registered input directly. Other devices retain the staged transfer. Only the flow diagnostic requests a cost map.
+
+With manager API 1.5, NR writes a complete image without a preliminary copy. LSFG 4 gets a separate output. LSFG 3 can receive the final dispatch directly in its private history after the input has been read. WGC surfaces stay read-only. Apply-off runs the model and skips the unused resolve and handoff. With both composition controls at zero in a composed mode, Picture can still grade the exact original.
 
 Automatic cut detection reads an eight-byte GPU summary of 1,024 original-image samples. It uses histogram and colour-change thresholds and waits for the current GPU summary without a frame deadline. GPU failures produce an explicit paused error. Hard cuts, sequence gaps, resize/device changes, reconfiguration and long gaps reset temporal state. This conservative heuristic cannot match game-provided scene metadata and can miss similar-histogram or gradual cuts. No production CPU frame/vector copy occurs.
 
-The panel reports effective dimensions, per-epoch processed counts, frame-slot and scene-summary CPU waits, and completed GPU timings. Flow timing includes scheduling/wait and conversion; summary wait is a separate CPU measurement and overlaps that interval, so do not add it again. GPU timings are sampled from retired slots. Capture intervals describe observations at the hook, not the game's internal render time.
+The panel reports effective dimensions, per-epoch processed counts, CPU waits and completed GPU timings. The GPU submits the scene summary before resampling and flow packing so those operations can overlap the CPU wait. Flow timing includes scheduling, waiting and conversion. The CPU wait can overlap several stages and should never be added to GPU time. GPU timings come from retired slots. Capture intervals measure arrivals at the hook.
 
 Version 1.0.1 follows an elevated capture-device GPU priority with a supported D3D12 HIGH queue; normal capture priority remains normal. Unsupported or rejected HIGH creation falls back to normal. DXGI and D3D12 priority numbers use different scales. Every five seconds, the manager log records effective priorities, capture/callback CPU percentiles, last completed GPU stage times, processed/reset counts and slot/summary waits. These measurements do not establish displayed frame cadence: the LS FPS counter alone cannot prove smooth interpolation. For a choppiness comparison, leave NR enabled and disable only **Apply model result**; processing continues with the exact original image passed to LSFG.
 
 Validation includes synthetic ground-truth flow, composition parity, model recreation, SDR/scRGB pipeline tests, overload/recovery, and provenance comparisons through the real LS capture loop. Gameplay image quality and performance across hardware and drivers remain unvalidated.
 
 The NR model has an independent lifetime: it does not initialize or shut down the process-wide NGX core used by standalone DLSS upscalers. Live coexistence tests verify each addon continues processing after the other is disabled.
+
+### Measuring the handoff
+
+Build the optional `neural_latencytest` target and run `neural_latencytest <model> [scalePercent=70] [lsfg=4]`. Mode 3 simulates a private capture history and mode 4 uses a separate output. Each run warms up 24 frames, then measures 120 synthetic SDR frames at 3840×1800 with preset 2. The `ready` interval starts with an available capture and ends at a D3D11 completion fence after handoff. It includes both Direct3D queues. It excludes WGC arrival, LSFG computation, presentation and display latency. The test drains each frame before starting the next.
+
+For pixel parity, add `--writer 3` or `--writer 4` to `neural_pipelinetest` or omit the flag for the legacy callback. The manager capture probe reports the output, direct history and unchanged counts. Its verification mode reads back images, so use it for correctness checks only.
+
+On an RTX 5080 with driver 616.92 and model 310.8.0.0, the following results compare the original pipeline with the benchmark added in `ba0c4b4` against NR 1.2.3. Each column gives the median of three runs for that statistic, alternating the builds in pairs. Times are milliseconds to a ready image.
+
+| Simulated handoff | NR scale | Before median | After median | Before p95 | After p95 |
+|---|---:|---:|---:|---:|---:|
+| LSFG 4 | 70% | 9.612 | 9.257 | 9.907 | 9.546 |
+| LSFG 4 | 100% | 15.317 | 14.828 | 15.767 | 15.614 |
+| LSFG 3 | 70% | 9.657 | 9.240 | 10.061 | 9.594 |
+
+At 3840×1800 SDR, omitting two FP16 images and one packed flow buffer per slot saves about 396 MiB of texture and buffer payload across three slots on the direct path. At native resolution the omitted working image raises that to 554 MiB. These estimates exclude allocation overhead and the unused flow cost map.
+
+All three handoff modes matched the same 324 reference images byte-for-byte, including scRGB, Picture and multipass. Separate WGC checks on LS 3.3 verified the downstream consumers for LSFG 3 and 4 in SDR and HDR, including an LSFG 4 resize.
 
 ## Build and distribution
 

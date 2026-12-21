@@ -314,7 +314,7 @@ EAM_EXPORT const char *GetAddonName() {
     return "DLSS Neural Rendering";
 }
 EAM_EXPORT const char *GetAddonVersion() {
-    return "1.2.2";
+    return "1.2.3";
 }
 EAM_EXPORT const char *GetAddonAuthor() {
     return "FriedSnowman";
