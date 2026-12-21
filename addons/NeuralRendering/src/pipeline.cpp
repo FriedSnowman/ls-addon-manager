@@ -152,9 +152,14 @@ void Pipeline::Initialize(ID3D11Device *device, unsigned w, unsigned h, Encoding
     for (auto &slot : slots_) {
         slot.input = Share(w, h);
         slot.output = Share(w, h);
-        slot.proxy = gpu_.Texture(w, h, DXGI_FORMAT_R16G16B16A16_FLOAT);
-        slot.keep = gpu_.Texture(w, h, DXGI_FORMAT_R16G16B16A16_FLOAT);
-        slot.working = gpu_.Texture(ww, wh, DXGI_FORMAT_R16G16B16A16_FLOAT);
+        // The SDR bridge already produced the exact nonnegative FP16 values
+        // written to both targets by the passthrough encoder.
+        if (encoding == Encoding::ScRgb) {
+            slot.proxy = gpu_.Texture(w, h, DXGI_FORMAT_R16G16B16A16_FLOAT);
+            slot.keep = gpu_.Texture(w, h, DXGI_FORMAT_R16G16B16A16_FLOAT);
+        }
+        if (ww != w || wh != h)
+            slot.working = gpu_.Texture(ww, wh, DXGI_FORMAT_R16G16B16A16_FLOAT);
         slot.model = gpu_.Texture(ww, wh, DXGI_FORMAT_R16G16B16A16_FLOAT);
         if (s.passes > 1)
             slot.modelScratch = gpu_.Texture(ww, wh, DXGI_FORMAT_R16G16B16A16_FLOAT);
@@ -314,18 +319,25 @@ void Pipeline::Process(const EamRealFrame &frame, const CompositionSettings &set
     prep.Begin(gpu_.fence.Get());
     const unsigned query = index * 5;
     prep.list->EndQuery(queries_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, query);
-    composition_.Encode(gpu_, prep, slot.input.texture, slot.proxy, slot.keep, encoding_, settings);
-    slot.input.texture.Transition(prep.list.Get(), D3D12_RESOURCE_STATE_COMMON);
-    composition_.Downsample(gpu_, prep, slot.proxy, slot.working);
-    flow_.Prepare(gpu_, prep, slot.proxy, index);
+    if (encoding_ == Encoding::ScRgb)
+        composition_.Encode(gpu_, prep, slot.input.texture, slot.proxy, slot.keep, encoding_, settings);
+    auto &proxy = slot.Proxy();
+    auto &anchor = slot.Anchor();
+    if (slot.working.object)
+        composition_.Downsample(gpu_, prep, proxy, anchor);
+    flow_.Prepare(gpu_, prep, proxy, index);
     if (!reset) {
         slot.summary.Transition(prep.list.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        slots_[previous_].proxy.Transition(prep.list.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-        scene_.Dispatch(gpu_.device.Get(), prep, nullptr, 0, {&slot.proxy, &slots_[previous_].proxy}, {&slot.summary},
-                        1, 1);
+        auto &previous = slots_[previous_];
+        previous.Proxy().Transition(prep.list.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        scene_.Dispatch(gpu_.device.Get(), prep, nullptr, 0, {&proxy, &previous.Proxy()}, {&slot.summary}, 1, 1);
+        previous.input.texture.Transition(prep.list.Get(), D3D12_RESOURCE_STATE_COMMON);
         slot.summary.Transition(prep.list.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
         prep.list->CopyBufferRegion(slot.readback.object.Get(), 0, slot.summary.object.Get(), 0, 8);
     }
+    // Shared resources can decay to COMMON between submissions. Return them
+    // explicitly, including the previous input used by the scene comparison.
+    slot.input.texture.Transition(prep.list.Get(), D3D12_RESOURCE_STATE_COMMON);
     prep.list->EndQuery(queries_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, query + 1);
     const uint64_t ready = gpu_.Submit(prep);
     metrics_.summaryWaitMs = 0;
@@ -356,7 +368,7 @@ void Pipeline::Process(const EamRealFrame &frame, const CompositionSettings &set
     flow_.Convert(gpu_, finish, slot.motion, reset);
     finish.list->EndQuery(queries_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, query + 2);
     Mark(Stage::Model);
-    model_.Evaluate(finish, slot.working, depth_, slot.motion, slot.model, reset);
+    model_.Evaluate(finish, anchor, depth_, slot.motion, slot.model, reset);
     Resource *result = &slot.model;
     for (size_t pass = 0; pass < extraModels_.size(); ++pass) {
         Resource *next = result == &slot.model ? &slot.modelScratch : &slot.model;
@@ -370,7 +382,8 @@ void Pipeline::Process(const EamRealFrame &frame, const CompositionSettings &set
     }
     finish.list->EndQuery(queries_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, query + 3);
     Mark(Stage::Compose);
-    composition_.Resolve(gpu_, finish, slot.working, *result, slot.keep, slot.output.texture, encoding_, settings);
+    composition_.Resolve(gpu_, finish, anchor, *result, slot.Original(), slot.output.texture, encoding_, settings);
+    slot.input.texture.Transition(finish.list.Get(), D3D12_RESOURCE_STATE_COMMON);
     slot.output.texture.Transition(finish.list.Get(), D3D12_RESOURCE_STATE_COMMON);
     finish.list->EndQuery(queries_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, query + 4);
     finish.list->ResolveQueryData(queries_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, query, 5, slot.timings.object.Get(), 0);

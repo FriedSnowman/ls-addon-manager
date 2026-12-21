@@ -56,7 +56,11 @@ class Pipeline {
     struct Slot {
         Shared input, output;
         Resource proxy, keep, working, model, motion, summary, readback, timings;
-        Resource modelScratch; // Allocated only for multipass; working stays the resolve anchor.
+        Resource modelScratch;
+        // Keep a single resource state tracker even when several inputs are identical.
+        Resource &Proxy() { return proxy.object ? proxy : input.texture; }
+        Resource &Original() { return keep.object ? keep : input.texture; }
+        Resource &Anchor() { return working.object ? working : Proxy(); }
         Recording prepare, finish;
         uint64_t consumed = 0;
         bool hasTimings = false;
